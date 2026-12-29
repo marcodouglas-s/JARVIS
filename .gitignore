@@ -1,0 +1,21 @@
+# Dados pessoais
+memoria*.json
+anotacoes.txt
+
+# Chaves e segredos
+.env
+*.key
+
+# Ambientes Python
+.venv*/
+__pycache__/
+*.pyc
+
+# Vozes e áudios (pesados, baixados na instalação)
+*.onnx
+*.onnx.json
+*.wav
+
+# Cópias de segurança
+backup*/
+*.zip
