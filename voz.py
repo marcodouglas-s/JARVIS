@@ -1,190 +1,350 @@
-import functools
-import io
+"""A voz do Jarvis: gera, trata e toca, tudo na memória.
+
+Uma thread prepara o próximo trecho enquanto o atual ainda está tocando.
+"""
+
+import itertools
 import queue
-import re
 import threading
-import wave
-import winsound
+import time
+
+from collections import OrderedDict
 
 import numpy as np
 
-from pathlib import Path
-from piper_tts import PiperVoice
-from scipy.io import wavfile
-from scipy.signal import butter, sosfilt
+import efeitos
+
+from audio import AltoFalante
+from config import PASTA, ajustes, perfil_de_voz
+from registro import registrar_erro
+from texto import limpar_para_fala
+
+MAXIMO_ADIANTADO = 15         # segundos de voz prontos na frente, no máximo
+MAXIMO_NO_CACHE = 80
+LETRAS_NO_CACHE = 70          # só frases curtas, que se repetem
+
+_numeros = itertools.count(1)
 
 
-# CONFIGURAÇÕES DA VOZ
-MODELO_VOZ = "pt_BR-faber-medium"   # ou "pt_BR-cadu-medium"
+class Turno:
+    """Uma resposta. Cancelar o turno descarta tudo o que é dela."""
 
-VELOCIDADE = 0.92
-GRAVES = 0.30
-EFEITO_DIGITAL = 0.06
-REVERBERACAO = 0.07
-
-PASTA = Path(__file__).resolve().parent
-
-print("Carregando voz do Jarvis...")
-
-voz_jarvis = PiperVoice.load(str(PASTA / f"{MODELO_VOZ}.onnx"))
-
-print("Voz carregada!")
+    def __init__(self, medicao=None):
+        self.numero = next(_numeros)
+        self.cancelado = threading.Event()
+        self.medicao = medicao
+        self.falado = []           # trechos que chegaram a tocar
 
 
-def limpar_texto(texto):
-    texto = re.sub(r"[*#_`]", "", texto)
-    texto = texto.replace("JARVIS", "Jarvis")
-    texto = texto.replace("Avinor", "Avinór")
-
-    return texto.strip()
-
-
-def aplicar_efeitos(taxa, audio):
-    """Recebe o áudio original e devolve um WAV pronto, em bytes."""
-
-    audio = audio.astype(np.float64)
-
-    if audio.ndim > 1:
-        audio = audio.mean(axis=1)
-
-    # Reforço das frequências graves
-    filtro = butter(2, 220, btype="lowpass", fs=taxa, output="sos")
-    audio = audio + sosfilt(filtro, audio) * GRAVES
-
-    # Efeito eletrônico sutil
-    tempo = np.arange(len(audio)) / taxa
-    audio *= 1 + EFEITO_DIGITAL * np.sin(2 * np.pi * 35 * tempo)
-
-    # Reverberação leve
-    atraso = int(taxa * 0.045)
-
-    if len(audio) > atraso:
-        audio[atraso:] += audio[:-atraso].copy() * REVERBERACAO
-
-    # Normalização do volume
-    pico = np.max(np.abs(audio), initial=0)
-
-    if pico > 0:
-        audio = audio / pico * 30000
-
-    # Reduz velocidade e deixa a voz mais grave
-    saida = io.BytesIO()
-    wavfile.write(saida, int(taxa * VELOCIDADE), audio.astype(np.int16))
-
-    return saida.getvalue()
+_voz = None
+_modelo = None
+_carregar = threading.RLock()
+_gerar = threading.Lock()
+_cache = OrderedDict()
+_textos = queue.Queue(64)
+_pendentes = 0
+_mudou = threading.Condition()
+_saida = None
+_atual = None                  # (turno, texto) que está tocando
 
 
-def medir_onda(wav, ms=50):
-    """Volume da fala (0 a 1) a cada 50 ms, para animar o painel."""
-    taxa, audio = wavfile.read(io.BytesIO(wav))
-    tamanho = max(1, taxa * ms // 1000)
-    partes = [audio[i:i + tamanho].astype(np.float64)
-              for i in range(0, len(audio), tamanho)]
-    volumes = np.array([np.sqrt(np.mean(p ** 2)) for p in partes])
-    maximo = volumes.max(initial=0) or 1
-
-    return {"ms": ms, "v": [round(float(v / maximo), 2) for v in volumes]}
-
-
-@functools.lru_cache(maxsize=64)   # frases repetidas saem na hora
-def gerar_audio(texto):
-    texto = limpar_texto(texto)
-
-    if not re.search(r"\w", texto):
-        return None
-
-    original = io.BytesIO()
-
-    with wave.open(original, "wb") as wav:
-        voz_jarvis.synthesize_wav(texto, wav)
-
-    original.seek(0)
-
-    return aplicar_efeitos(*wavfile.read(original))
-
-
-# Uma thread prepara o áudio e outra toca. Assim a próxima frase
-# fica pronta enquanto a atual ainda está sendo falada.
-_textos = queue.Queue()
-_audios = queue.Queue()
-
-
-def _ao_falar(texto, onda):
+def _ao_falar(texto):
     pass
 
 
-def configurar_ao_falar(funcao):
-    """Define quem é avisado quando cada frase começa a tocar."""
+def configurar(ao_falar):
+    """ao_falar recebe cada trecho no momento em que ele começa a tocar."""
     global _ao_falar
-    _ao_falar = funcao
+    _ao_falar = ao_falar
 
 
-def _preparar():
-    while True:
-        texto = _textos.get()
+# GERAR
 
-        try:
-            audio = gerar_audio(texto)
+def carregar():
+    """Carrega o Piper uma vez só (ou de novo, se a voz mudar nos ajustes)."""
+    global _voz, _modelo, _saida
 
-            if audio:
-                _audios.put((texto, audio))
+    nome = ajustes["voz"]["modelo"]
 
-        except Exception as erro:
-            print(f"Erro ao gerar voz: {erro}")
+    with _carregar:
+        if _modelo == nome:
+            return _voz
 
-        finally:
-            _textos.task_done()
+        from piper_tts import PiperVoice
 
+        arquivo = PASTA / f"{nome}.onnx"
 
-def _tocar():
-    while True:
-        texto, audio = _audios.get()
+        if not arquivo.exists():
+            raise FileNotFoundError(
+                f"Falta a voz {nome}. Rode o instalar.bat para baixar."
+            )
 
-        try:
-            _ao_falar(texto, medir_onda(audio))
-            winsound.PlaySound(audio, winsound.SND_MEMORY)
+        voz = PiperVoice.load(str(arquivo))
+        taxa = voz.config.sample_rate
 
-        except Exception as erro:
-            print(f"Erro na reprodução de voz: {erro}")
+        if _saida is None or _saida.taxa != taxa:
+            if _saida:
+                _saida.fechar()
+            _saida = AltoFalante(taxa)
 
-        finally:
-            _audios.task_done()
+        _voz, _modelo = voz, nome
 
-
-threading.Thread(target=_preparar, daemon=True).start()
-threading.Thread(target=_tocar, daemon=True).start()
+        return voz
 
 
-def enfileirar(texto):
-    """Fala sem travar o programa."""
-    _textos.put(texto)
+def gerar(texto, perfil=None):
+    """Áudio pronto de um texto, ou None se não houver o que falar."""
+    from piper_tts.config import SynthesisConfig
+
+    texto = limpar_para_fala(texto)
+
+    if not any(c.isalnum() for c in texto):
+        return None
+
+    perfil = perfil or perfil_de_voz()
+    voz = carregar()
+    chave = (texto, _modelo, tuple(sorted(perfil.items())))
+
+    with _gerar:
+        if chave in _cache:
+            _cache.move_to_end(chave)
+            return _cache[chave]
+
+        taxa = voz.config.sample_rate
+        natural = voz.config.length_scale or 1.0
+        partes = [
+            parte.audio_float_array for parte in voz.synthesize(
+                texto, SynthesisConfig(
+                    length_scale=natural * efeitos.escala_da_sintese(perfil)
+                )
+            )
+        ]
+
+        if not partes:
+            return None
+
+        audio = efeitos.tratar(np.concatenate(partes), taxa, perfil)
+        # Depois de vírgula a pausa é menor que depois de ponto
+        pausa = perfil["intervalo"] * (0.4 if texto[-1] in ",:—" else 1)
+        audio = np.append(audio, np.zeros(int(taxa * pausa), dtype=np.float32))
+
+        if len(texto) <= LETRAS_NO_CACHE:
+            _cache[chave] = audio
+
+            if len(_cache) > MAXIMO_NO_CACHE:
+                _cache.popitem(last=False)
+
+        return audio
 
 
-def preparar(*textos):
-    """Deixa frases comuns prontas, sem falar."""
-    def gerar():
+def preparar(textos):
+    """Deixa frases comuns prontas, em segundo plano e sem atrapalhar."""
+    def trabalhar():
         for texto in textos:
-            gerar_audio(texto)
+            while ocupada():
+                time.sleep(0.2)
+            try:
+                gerar(texto)
+            except Exception:
+                return
+            time.sleep(0.05)
 
-    threading.Thread(target=gerar, daemon=True).start()
+    threading.Thread(target=trabalhar, daemon=True).start()
 
 
-def esperar():
-    """Espera terminar tudo o que está na fila."""
-    _textos.join()
-    _audios.join()
+# FALAR
+
+def _contar(quanto):
+    global _pendentes
+
+    with _mudou:
+        _pendentes += quanto
+        _mudou.notify_all()
 
 
-def falar(texto):
-    """Fala e espera terminar."""
-    enfileirar(texto)
-    esperar()
+def ocupada():
+    """Ainda há algo para falar?"""
+    return _pendentes > 0
+
+
+def falando():
+    """Texto que está tocando agora, ou uma cadeia vazia."""
+    tocando = _atual
+
+    return tocando[1] if tocando else ""
+
+
+def nivel():
+    return _saida.nivel if _saida else 0.0
+
+
+def eco():
+    return _saida.nivel_recente() if _saida else 0.0
+
+
+def tocado():
+    return _saida.tocado() if _saida and _saida.aberta else None
+
+
+def falar(texto, turno=None):
+    """Põe um trecho na fila. Só espera se a fila estiver cheia."""
+    turno = turno or Turno()
+    _contar(1)
+
+    while not turno.cancelado.is_set():
+        try:
+            _textos.put((turno, texto), timeout=0.2)
+            return turno
+
+        except queue.Full:
+            continue
+
+    _contar(-1)
+
+    return turno
+
+
+def esperar(limite=None):
+    """Espera terminar de falar. Devolve False se passar do limite."""
+    with _mudou:
+        return _mudou.wait_for(lambda: _pendentes <= 0, limite)
+
+
+def abrir_saida():
+    """Abre o som antes de precisar dele, para não atrasar a primeira palavra."""
+    def abrir():
+        try:
+            carregar()
+            _saida.abrir()
+        except Exception as erro:
+            print(f"Não consegui abrir o alto-falante: {erro}")
+
+    threading.Thread(target=abrir, daemon=True).start()
+
+
+def descansar():
+    """Fecha o som depois de um tempo parado."""
+    if _saida and _saida.aberta and not ocupada() and time.monotonic() - _saida.parado_desde > 20:
+        _saida.fechar()
+
+
+def fechar():
+    if _saida:
+        _saida.fechar()
+
+
+def pausar():
+    if _saida:
+        _saida.pausar()
+
+
+def continuar():
+    if _saida:
+        _saida.continuar()
+
+
+def cancelar(turno=None):
+    """Para agora e esquece o que faltava falar."""
+    if turno:
+        turno.cancelado.set()
+
+    while True:
+        try:
+            outro, _ = _textos.get_nowait()
+        except queue.Empty:
+            break
+
+        outro.cancelado.set()
+        _contar(-1)
+
+    tocando = _atual
+
+    if tocando:
+        tocando[0].cancelado.set()
+
+    if _saida:
+        _saida.cancelar()
+
+
+def _trabalhar():
+    while True:
+        turno, texto = _textos.get()
+
+        try:
+            # Não adianta demais: se ele for interrompido, é trabalho perdido
+            while (_saida and _saida.segundos_na_fila() > MAXIMO_ADIANTADO
+                   and not turno.cancelado.is_set()):
+                time.sleep(0.05)
+
+            audio = None if turno.cancelado.is_set() else gerar(texto)
+
+            if audio is None or turno.cancelado.is_set():
+                _contar(-1)
+                continue
+
+            if turno.medicao:
+                turno.medicao.marcar("voz")
+
+            _saida.abrir()
+
+        except Exception as erro:
+            print(f"Erro na voz: {erro}")
+            registrar_erro(erro)
+            _ao_falar(texto)       # sem som, ao menos aparece no painel
+            _contar(-1)
+            continue
+
+        _saida.tocar(audio, _comecou(turno, texto), _terminou(turno, texto),
+                     turno.cancelado)
+
+
+def _comecou(turno, texto):
+    def avisar(momento):
+        global _atual
+
+        if turno.cancelado.is_set():
+            return
+
+        _atual = (turno, texto)
+        turno.falado.append(texto)
+
+        if turno.medicao:
+            turno.medicao.marcar("audio", momento)
+
+        _ao_falar(texto)
+
+    return avisar
+
+
+def _terminou(turno, texto):
+    def avisar():
+        global _atual
+
+        if _atual == (turno, texto):
+            _atual = None
+
+        _contar(-1)
+
+    return avisar
+
+
+threading.Thread(target=_trabalhar, daemon=True).start()
 
 
 if __name__ == "__main__":
-    falar(
-        "Bom dia, senhor Marco. "
-        "Jarvis à sua disposição. "
-        "Estou pronto para começar. "
-        "O que faremos hoje, senhor?"
-    )
+    from config import PERFIS_DE_VOZ
+
+    # Toca o mesmo texto nos perfis, para comparar
+    for perfil in PERFIS_DE_VOZ.values():
+        print(perfil["nome"])
+        audio_pronto = gerar(
+            f"Perfil {perfil['nome']}. Bom dia, senhor. Vejamos o que o "
+            "universo reservou para complicar nossa agenda.", perfil
+        )
+        _saida.abrir()
+        fim = threading.Event()
+        _saida.tocar(audio_pronto, None, fim.set)
+        fim.wait()
+        time.sleep(0.4)
+
+    fechar()

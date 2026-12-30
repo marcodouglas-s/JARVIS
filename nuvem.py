@@ -1,4 +1,8 @@
-"""Acesso ao Groq (IA e reconhecimento de voz pela internet)."""
+"""Acesso ao Groq (IA e reconhecimento de voz pela internet).
+
+Só é usado se houver uma chave e o modo "nuvem" estiver ligado nos ajustes. No
+modo "local", nenhuma função daqui abre conexão.
+"""
 
 import http.client
 import json
@@ -11,6 +15,8 @@ import uuid
 
 from contextlib import contextmanager
 from urllib.parse import urlsplit
+
+from config import VERSAO, ajustes
 
 URL = "https://api.groq.com/openai/v1"
 
@@ -37,6 +43,10 @@ def _buscar_chave():
 
 
 CHAVE = _buscar_chave()
+
+
+def disponivel():
+    return bool(CHAVE) and ajustes["modo"] == "nuvem"
 
 
 class SemNuvem(Exception):
@@ -104,7 +114,7 @@ def aquecer():
             except (OSError, http.client.HTTPException):
                 pass
 
-    if CHAVE:
+    if disponivel():
         threading.Thread(target=abrir, daemon=True).start()
 
 
@@ -125,7 +135,7 @@ def _enviar(caminho, corpo, tipo, timeout):
             conexao.request("POST", urlsplit(URL).path + caminho, corpo, {
                 "Authorization": f"Bearer {CHAVE}",
                 "Content-Type": tipo,
-                "User-Agent": "Jarvis/5.2"
+                "User-Agent": f"Jarvis/{VERSAO}"
             })
 
             return conexao, conexao.getresponse()
@@ -150,6 +160,9 @@ def _devolver(conexao, resposta):
 
 @contextmanager
 def _tentar(modelos, montar, caminho, timeout):
+    if ajustes["modo"] != "nuvem":
+        raise SemNuvem("modo local")
+
     if not CHAVE:
         raise SemNuvem("chave do Groq não encontrada")
 
@@ -201,7 +214,7 @@ def conversar(mensagens, ferramentas):
             **({"tools": ferramentas} if ferramentas else {}),
             "stream": True,
             "temperature": 0.4,
-            "max_completion_tokens": 1200,
+            "max_completion_tokens": 1000,
             "reasoning_effort": "low",
             "include_reasoning": False
         }).encode("utf-8"), "application/json"

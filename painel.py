@@ -16,33 +16,51 @@ from pathlib import Path
 PORTA = 8765
 ENDERECO = f"http://127.0.0.1:{PORTA}/"
 PAGINA = Path(__file__).resolve().parent / "painel.html"
+MAXIMO_PEDIDO = 20_000
 
+# iniciando, espera, ouvindo, interpretando, pensando, executando, falando,
+# mudo, erro, desligado
 _estado = {
-    "estado": "iniciando",   # iniciando, espera, ouvindo, pensando, falando, desligado
+    "estado": "iniciando",
+    "aviso": "",             # explicação curta quando há um erro
     "voce": "",
     "jarvis": "",
     "cerebro": "",
+    "microfone": True,
     "timers": [],
     "tempo": None,           # segundos entre você parar de falar e ele responder
-    "nivel": 0,
-    "onda": None,            # volume da fala atual, para animar junto com a voz
+    "nivel": 0,              # volume real do microfone ou da voz
 }
-_versao = 0
+_versoes = dict.fromkeys(_estado, 1)
+_versao = 1
 _mudou = threading.Condition()
 _janelas = 0
 _ligado = False
+_servidor = None
+_acoes = {}
 
 # Resultados de iniciar()
 LIGADO, JA_ABERTO, SEM_PAINEL = "ligado", "ja aberto", "sem painel"
 
 
+def configurar(acoes):
+    """acoes: nome -> função que recebe os dados e devolve a resposta."""
+    _acoes.update(acoes)
+
+
 def publicar(**campos):
-    """Atualiza o painel. Não faz nada se ele não estiver ligado."""
+    """Atualiza o painel. Só o que mudou é enviado."""
     global _versao
 
     with _mudou:
-        _estado.update(campos)
+        novos = {c: v for c, v in campos.items() if _estado.get(c) != v}
+
+        if not novos:
+            return
+
         _versao += 1
+        _estado.update(novos)
+        _versoes.update(dict.fromkeys(novos, _versao))
         _mudou.notify_all()
 
 
@@ -51,24 +69,24 @@ class _Pagina(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def _responder(self, codigo, tipo, corpo):
+        self.send_response(codigo)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(corpo)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(corpo)
+
     def do_GET(self):
         # Recusa sites que tentem ler o painel por outro endereço
         if self.headers.get("Host") != f"127.0.0.1:{PORTA}":
             self.send_error(403)
 
         elif self.path == "/":
-            corpo = PAGINA.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(corpo)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(corpo)
+            self._responder(200, "text/html; charset=utf-8", PAGINA.read_bytes())
 
         elif self.path == "/quem":
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"jarvis")
+            self._responder(200, "text/plain", b"jarvis")
 
         elif self.path == "/eventos":
             self._transmitir()
@@ -77,17 +95,28 @@ class _Pagina(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
-        # O cabeçalho próprio impede que outro site desligue o Jarvis
+        # O cabeçalho próprio impede que outro site mande ordens ao Jarvis
         if (self.headers.get("Host") != f"127.0.0.1:{PORTA}"
                 or self.headers.get("X-Jarvis") != "painel"
-                or self.path != "/desligar"):
+                or self.path != "/acao"):
             self.send_error(403)
             return
 
-        self.send_response(204)
-        self.end_headers()
-        publicar(estado="desligado", voce="", jarvis="", timers=[])
-        threading.Timer(0.5, os._exit, [0]).start()
+        try:
+            tamanho = int(self.headers.get("Content-Length", 0))
+
+            if tamanho > MAXIMO_PEDIDO:
+                raise ValueError("pedido grande demais")
+
+            pedido = json.loads(self.rfile.read(tamanho))
+            resposta = _acoes[pedido.pop("acao")](**pedido)
+            codigo, corpo = 200, {"ok": True, "dados": resposta}
+
+        except Exception as erro:
+            codigo, corpo = 400, {"ok": False, "erro": str(erro)}
+
+        self._responder(codigo, "application/json; charset=utf-8",
+                        json.dumps(corpo, ensure_ascii=False).encode("utf-8"))
 
     def _transmitir(self):
         global _janelas
@@ -100,18 +129,20 @@ class _Pagina(BaseHTTPRequestHandler):
         with _mudou:
             _janelas += 1
 
-        vista = -1
+        vista = 0
 
         try:
             self.wfile.write(b"retry: 700\n\n")
 
             while True:
                 with _mudou:
-                    _mudou.wait_for(lambda: _versao != vista, timeout=10)
+                    _mudou.wait_for(lambda: _versao > vista, timeout=10)
+                    novos = {c: v for c, v in _estado.items() if _versoes[c] > vista}
                     vista = _versao
-                    dados = json.dumps(_estado, ensure_ascii=False)
 
-                self.wfile.write(f"data: {dados}\n\n".encode("utf-8"))
+                self.wfile.write(
+                    f"data: {json.dumps(novos, ensure_ascii=False)}\n\n".encode("utf-8")
+                )
                 self.wfile.flush()
 
         except OSError:
@@ -173,13 +204,13 @@ def _outro_jarvis():
 
 def iniciar(janela=True):
     """Liga o painel e diz se já existe outro Jarvis aberto."""
-    global _ligado
+    global _ligado, _servidor
 
     if _ligado:
         return LIGADO
 
     try:
-        servidor = _Servidor(("127.0.0.1", PORTA), _Pagina)
+        _servidor = _Servidor(("127.0.0.1", PORTA), _Pagina)
 
     except OSError:
         if _outro_jarvis():
@@ -189,7 +220,7 @@ def iniciar(janela=True):
         return SEM_PAINEL
 
     _ligado = True
-    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    threading.Thread(target=_servidor.serve_forever, daemon=True).start()
 
     if janela:
         espera = threading.Timer(1.5, _abrir_se_preciso)

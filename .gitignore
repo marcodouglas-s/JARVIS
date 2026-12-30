@@ -1,6 +1,12 @@
 # Dados pessoais
 memoria*.json
 anotacoes.txt
+ajustes.json
+*.novo
+
+# Registros (só tempos e erros, mas são deste PC)
+desempenho*.csv
+benchmark.md
 jarvis_erros.txt
 
 # Chaves e segredos

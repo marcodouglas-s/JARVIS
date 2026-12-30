@@ -40,6 +40,10 @@ def ligar():
 
     except Exception as erro:
         registrar_erro(erro)
+
+        if isinstance(erro, ImportError):
+            erro = f"Falta um componente ({erro.name}). Rode o instalar.bat."
+
         ctypes.windll.user32.MessageBoxW(
             0,
             f"O Jarvis não conseguiu ligar.\n\n{erro}\n\n"

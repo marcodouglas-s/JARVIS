@@ -1,57 +1,35 @@
+"""Coordena tudo: escuta, decide quem responde, fala e aceita interrupções."""
+
 import difflib
-import itertools
+import os
 import re
 import threading
 import time
 
+import automacao
 import cerebro
+import config
+import memoria
 import nuvem
 import ouvido
 import painel
 import voz
 
-from automacao import configurar_aviso, executar, listar_timers, normalizar
-from cerebro import pensar
+from audio import SemMicrofone
+from config import ajustes
+from desempenho import Medicao
+from personalidade import ajustar, frase, frases_comuns
 from registro import registrar_erro
-from voz import configurar_ao_falar, enfileirar, esperar, falar
-
-
-# CONFIGURAÇÕES
-JANELA_CONVERSA = 6   # segundos em que dá para continuar sem dizer "Jarvis"
-ESPERA_CHAMADO = 60   # de quanto em quanto tempo a escuta é reiniciada
+from texto import eh_interrupcao, normalizar
 
 # Jeitos como o reconhecimento de voz costuma escrever "Jarvis"
-NOMES = {"jarvis", "javis", "jarves", "jarvez", "jarbas", "djarvis", "charvis"}
+NOMES = {"jarvis", "javis", "jarves", "jarvez", "jarbas", "djarvis", "charvis",
+         "jarviz", "djarvez", "xarvis", "jarvi", "javes", "javes", "jarve", "djaves"}
 
 DESPEDIDAS = {
     "sair", "encerrar", "desligar", "pode desligar", "pode encerrar",
-    "encerra", "desliga", "se desliga"
+    "encerra", "desliga", "se desliga", "desligue", "desligue se"
 }
-
-aviso_tocou = threading.Event()
-frases = itertools.count(1)
-cronometro = {}   # momentos da resposta atual
-
-
-def ao_falar(texto, onda):
-    """Cada frase aparece no painel no momento em que é falada."""
-    onda["id"] = next(frases)
-
-    if "parou" in cronometro and "falou" not in cronometro:
-        cronometro["falou"] = time.perf_counter()
-        painel.publicar(
-            tempo=round(cronometro["falou"] - cronometro["parou"], 1)
-        )
-
-    painel.publicar(estado="falando", jarvis=texto, onda=onda)
-
-
-def avisar(texto):
-    """Chamado quando um timer termina, mesmo no meio da escuta."""
-    aviso_tocou.set()
-    print(f"\n⏰ {texto}")
-    painel.publicar(timers=listar_timers())
-    enfileirar(texto)
 
 
 def eh_jarvis(palavra):
@@ -68,158 +46,458 @@ def separar_chamado(texto):
     for achou in re.finditer(r"\w+", texto):
 
         if eh_jarvis(achou[0]):
-            antes = texto[:achou.start()].strip(" ,.!?")
-            depois = texto[achou.end():].strip(" ,.!?")
+            antes = texto[:achou.start()].strip(" ,.!")
+            depois = texto[achou.end():].strip(" ,.!")
 
             # "Jarvis, abre o YouTube" ou "abre o YouTube, Jarvis"
-            return True, depois or antes
+            return True, depois if normalizar(depois) else antes
 
     return False, texto
 
 
-def mostrar_tempo():
-    if "falou" in cronometro:
-        parou, entendeu, falou = (
-            cronometro[m] for m in ("parou", "entendeu", "falou")
+def comando_fechado(texto):
+    """Comando completo: pode agir sem esperar o fim da pausa."""
+    comando = automacao.interpretar(separar_chamado(texto)[1])
+
+    return bool(comando and comando.fechado)
+
+
+class Jarvis:
+
+    def __init__(self):
+        self.encerrar = threading.Event()
+        self.mudo = False
+        self.conversando = False
+        self.turno = None
+        self.escuta = ouvido.Escuta(
+            foi_chamado=lambda texto: separar_chamado(texto)[0],
+            comando_fechado=comando_fechado,
+            ao_medir=self._medir,
+            ao_mudar=lambda estado: painel.publicar(estado=estado, nivel=0),
+            deve_parar=self._deve_parar
         )
-        print(f"[respondeu em {falou - parou:.1f}s: "
-              f"ouvir {entendeu - parou:.1f}s, "
-              f"pensar e falar {falou - entendeu:.1f}s]")
+        painel.configurar({
+            "desligar": self.desligar,
+            "parar": self.parar_de_falar,
+            "microfone": self.mudar_microfone,
+            "ajustes": self.ler_ajustes,
+            "modo": self.mudar_modo,
+            "personalidade": self.mudar_personalidade,
+            "perfil": self.mudar_perfil,
+            "voz": self.mudar_voz,
+            "voz_restaurar": self.restaurar_voz,
+            "testar_voz": self.testar_voz,
+            "interromper": self.mudar_interromper,
+            "palavras_trabalho": self.mudar_palavras_trabalho,
+            "memorias": memoria.listar,
+            "memoria_guardar": lambda texto, tipo=None: memoria.guardar(texto, tipo),
+            "memoria_corrigir": lambda id, texto=None, tipo=None:
+                memoria.corrigir(id, texto, tipo),
+            "memoria_excluir": lambda id: memoria.excluir(id),
+        })
 
-    cronometro.clear()
+    # PAINEL
 
+    def _medir(self, volume):
+        painel.publicar(nivel=round(volume, 3))
 
-def responder(comando):
+    def _mostrar_voz(self):
+        """O círculo acompanha o volume que está saindo no alto-falante."""
+        falava = False
 
-    if re.fullmatch(r"(?:abr[ae]|abrir|mostr[ae]|mostrar) (?:o |seu )?painel",
-                    normalizar(comando)):
-        resposta = ("Aqui está, senhor." if painel.abrir()
-                    else "O painel não está disponível, senhor.")
-    else:
-        resposta = executar(comando)
+        while not self.encerrar.is_set():
+            fala = voz.ocupada()
 
-    painel.publicar(timers=listar_timers())
+            if fala or falava:
+                painel.publicar(nivel=round(voz.nivel(), 3))
 
-    if resposta:
-        print(f"Jarvis: {resposta}")
-        falar(resposta)
-        return
+            falava = fala
+            time.sleep(0.05 if fala else 0.15)
 
-    for trecho in pensar(comando):
-        enfileirar(trecho)
+    def _ao_falar(self, texto):
+        medicao = self.turno.medicao if self.turno else None
+        tempo = medicao.etapa("primeiro_audio") if medicao else None
+        campos = {"tempo": round(tempo, 1)} if tempo is not None else {}
+        painel.publicar(estado="falando", jarvis=texto, **campos)
 
-    painel.publicar(cerebro=cerebro.ultimo_cerebro, timers=listar_timers())
-    esperar()
+    def _mostrar_cerebro(self):
+        painel.publicar(cerebro=(
+            "Groq" if nuvem.disponivel() else "só neste PC"
+        ))
 
+    def ler_ajustes(self):
+        return {
+            "modo": ajustes["modo"],
+            "tem_chave": bool(nuvem.CHAVE),
+            "personalidade": ajustes["personalidade"],
+            "perfil": ajustes["voz"]["perfil"],
+            "perfis": {c: p["nome"] for c, p in config.PERFIS_DE_VOZ.items()},
+            "voz": {c: v for c, v in config.perfil_de_voz().items()
+                    if c in config.LIMITES_VOZ},
+            "limites": config.LIMITES_VOZ,
+            "interromper": ajustes["escuta"]["interromper"],
+            "palavras_trabalho": ajustes["palavras_trabalho"],
+        }
 
-def iniciar():
+    def mudar_modo(self, modo):
+        if modo == "nuvem" and not nuvem.CHAVE:
+            raise ValueError("Não há chave do Groq salva neste PC.")
 
-    print("=" * 45)
-    print("        J.A.R.V.I.S. 5.2")
-    print("   Diga \"Jarvis\" e o que você precisa")
-    print("=" * 45)
+        config.mudar_modo(modo)
+        self._mostrar_cerebro()
+        cerebro.aquecer()
 
-    if nuvem.CHAVE:
-        print("Cérebro: Groq (reserva: IA do PC)")
-    else:
-        print("Cérebro: IA do PC (chave do Groq não encontrada)")
+    def mudar_personalidade(self, nome, valor):
+        config.mudar_personalidade(nome, valor)
 
-    painel.publicar(cerebro="Groq" if nuvem.CHAVE else "IA do PC")
+        if not nuvem.disponivel():
+            cerebro.aquecer()      # a IA do PC relê as instruções agora
 
-    if painel.iniciar() == painel.JA_ABERTO:
-        print("Já existe um Jarvis aberto. Abri o painel dele.")
-        painel.mostrar_janela()
-        return
+    def mudar_perfil(self, perfil):
+        config.mudar_perfil(perfil)
+        return self.ler_ajustes()
 
-    configurar_aviso(avisar)
-    configurar_ao_falar(ao_falar)
-    ouvido.configurar(
-        ao_medir=lambda volume: painel.publicar(nivel=round(volume, 4)),
-        ao_mudar=lambda estado: painel.publicar(estado=estado, nivel=0)
-    )
+    def mudar_voz(self, nome, valor):
+        config.mudar_voz(nome, valor)
 
-    ouvido.preparar()
-    nuvem.aquecer()
-    falar("Sistemas prontos. É só me chamar, senhor.")
-    voz.preparar("Sim, senhor?", "Feito, senhor.", "Volume aumentado, senhor.",
-                 "Volume reduzido, senhor.", "Anotado, senhor.")
+    def restaurar_voz(self):
+        config.restaurar_voz()
+        return self.ler_ajustes()
 
-    erros_seguidos = 0
-    conversando = False
-    print("\n💤 Aguardando você chamar...")
+    def testar_voz(self):
+        self.parar_de_falar()
+        voz.falar("Bom dia, senhor. Todos os sistemas operam dentro do esperado.")
 
-    while True:
+    def mudar_interromper(self, ligado):
+        ajustes["escuta"]["interromper"] = bool(ligado)
+        config.salvar()
 
-        try:
+    def mudar_palavras_trabalho(self, palavras):
+        ajustes["palavras_trabalho"] = [
+            p.strip() for p in palavras if isinstance(p, str) and p.strip()
+        ][:100]
+        config.salvar()
 
-            esperar()
-            mostrar_tempo()
-            aviso_tocou.clear()
-            painel.publicar(estado="ouvindo" if conversando else "espera", nivel=0)
+    def mudar_microfone(self, ligado):
+        self.mudo = not ligado
+        painel.publicar(microfone=ligado)
 
-            if conversando:
-                texto = ouvido.ouvir(espera=JANELA_CONVERSA)
-                chamado = separar_chamado(texto)[0]
-            else:
-                texto, chamado = ouvido.aguardar_chamado(
-                    ESPERA_CHAMADO, lambda fala: separar_chamado(fala)[0]
-                )
+    def parar_de_falar(self):
+        voz.cancelar(self.turno)
 
-            erros_seguidos = 0
+    def desligar(self):
+        self.encerrar.set()
+        voz.cancelar(self.turno)
 
-            # O microfone pode ter captado o próprio Jarvis avisando
-            if aviso_tocou.is_set() and not chamado:
-                continue
+        # Garantia: se algo travar, fecha assim mesmo
+        saida = threading.Timer(4, os._exit, [0])
+        saida.daemon = True
+        saida.start()
 
-            if not texto or not (chamado or conversando):
+    # ESCUTA
 
-                if texto:
-                    print(f"[ignorado: {texto}]")
+    def _deve_parar(self, gravando=False):
+        return (self.encerrar.is_set() or self.mudo
+                or not gravando and voz.ocupada())
 
-                if conversando:
-                    print("\n💤 Aguardando você chamar...")
+    def avisar(self, texto):
+        """Timer que terminou, mesmo no meio de outra coisa."""
+        print(f"\n⏰ {texto}")
+        painel.publicar(timers=automacao.listar_timers())
+        voz.falar(texto)
 
-                conversando = False
-                continue
+    def acompanhar(self, turno=None, trabalho=None):
+        """Espera o Jarvis pensar e falar, atento a interrupções.
 
-            cronometro.update(
-                parou=ouvido.parou_de_falar, entendeu=time.perf_counter()
-            )
-            comando = separar_chamado(texto)[1]
+        Devolve o novo pedido, se a pessoa interromper já pedindo outra coisa.
+        """
+        def ativo():
+            if turno and turno.cancelado.is_set():
+                return False
+            return bool(trabalho and trabalho.is_alive()) or voz.ocupada()
 
-            print(f"\nVocê: {texto}")
-            painel.publicar(estado="pensando", jarvis="", voce=texto)
-            conversando = True
+        if self.mudo or not self.escuta.microfone.ligado:
+            while ativo() and not self.encerrar.is_set():
+                time.sleep(0.03)
+            return None
 
-            if normalizar(comando) in {"", "ei", "oi", "ola"}:
-                falar("Sim, senhor?")
-                continue
+        resultado = self.escuta.vigiar(ativo)
 
-            if normalizar(comando) in DESPEDIDAS:
-                falar("Até logo, senhor.")
+        if resultado:
+            motivo, texto = resultado
+            print(f"\n[interrompido: {texto}]")
+            voz.cancelar(turno)
+            self.conversando = True
+
+            if motivo == "pedido" and separar_chamado(texto)[1]:
+                agora = time.perf_counter()
+                return ouvido.Fala(texto, True, {"parou": agora, "texto": agora})
+
+        # O fim da própria voz ainda pode estar no ar
+        self.escuta.microfone.limpar()
+
+        for _ in range(3):
+            if voz.ocupada() or self._deve_parar(gravando=True):
                 break
+            self.escuta.microfone.ler()
 
-            responder(comando)
+        return None
 
-        except KeyboardInterrupt:
-            print("\nJarvis encerrado.")
-            break
+    # RESPOSTAS
+
+    def _especial(self, comando):
+        """Comandos sobre o próprio Jarvis. Devolve a resposta ou None."""
+        limpo = normalizar(comando)
+
+        if re.fullmatch(r"(?:abr[ae]|abrir|mostr[ae]|mostrar) (?:o |seu )?painel", limpo):
+            return ajustar("Aqui está, senhor." if painel.abrir()
+                           else "O painel não está disponível, senhor.")
+
+        if re.fullmatch(r"(?:entr[ae]|entrar|fic[ae]|volt[ae]|pode ficar)?\s*(?:em |no |para o )?"
+                        r"modo (?:de )?espera|pode descansar|descans[ae]", limpo):
+            self.conversando = False
+            return frase("espera")
+
+        if re.fullmatch(r"(?:desativ[ae]|deslig[ae]|desligue) (?:o |seu )?microfone", limpo):
+            self.mudar_microfone(False)
+            return ajustar("Microfone desativado, senhor. Para voltar, use o painel.")
+
+        achou = re.fullmatch(r"(?:\w+ )?(?:o |em |para o )?modo (local|nuvem)|"
+                             r"us(?:a|e|ar) (?:a )?(nuvem)", limpo)
+
+        if achou:
+            modo = achou[1] or achou[2]
+
+            if modo == "nuvem" and not nuvem.CHAVE:
+                return ajustar("Não há chave do Groq neste computador, senhor.")
+
+            self.mudar_modo(modo)
+            return ajustar(
+                "Modo local, senhor. A partir de agora, nada sai deste computador."
+                if modo == "local" else "Nuvem ligada, senhor."
+            )
+
+        achou = re.search(r"\b(?:voz|perfil)\b.*\b(classic[oa]|cinematografic[oa]|"
+                          r"executiv[oa]|faber|original)\b", limpo)
+
+        if achou and re.match(r"(?:us[ae]|mud[ae]|troc[ae]|coloca|coloque|ativ[ae]|voz|perfil)\b",
+                              limpo):
+            perfil = {"clas": "classico", "cine": "cinematografico",
+                      "exec": "executivo"}.get(achou[1][:4], "faber")
+            config.mudar_perfil(perfil)
+            return ajustar(f"Esta é a voz {config.PERFIS_DE_VOZ[perfil]['nome']}, senhor.")
+
+        return None
+
+    def _pensar(self, comando, turno, medicao):
+        try:
+            for parte in cerebro.pensar(comando, turno, medicao):
+                medicao.marcar("frase")
+                print(parte, end=" ", flush=True)
+                voz.falar(parte, turno)
 
         except Exception as erro:
             print(f"\nERRO: {erro}")
             registrar_erro(erro)
-            erros_seguidos += 1
-            conversando = False
 
-            # Se o problema continuar (microfone desconectado, por exemplo),
-            # avisa uma vez só e tenta de novo cada vez mais devagar
-            if erros_seguidos == 1:
-                enfileirar("Desculpe, senhor. Tive um problema.")
+            if not turno.cancelado.is_set():
+                voz.falar(ajustar(
+                    f"{erro}" if isinstance(erro, RuntimeError)
+                    else "Tive um problema para responder, senhor."
+                ), turno)
 
-            time.sleep(min(2 ** erros_seguidos, 30))
+    def atender(self, fala):
+        """Responde uma fala. Devolve o próximo pedido, se for interrompido."""
+        _, comando = separar_chamado(fala.texto)
+        medicao = Medicao(**fala.momentos)
+        turno = self.turno = voz.Turno(medicao)
+        trabalho = None
+        self.conversando = True
+
+        print(f"\nVocê: {fala.texto}")
+        painel.publicar(voce=fala.texto, jarvis="", aviso="")
+
+        # "Deixa pra lá", "chega": volta a esperar, sem discurso
+        if eh_interrupcao(comando) and not automacao.esperando_confirmacao():
+            self.conversando = False
+            return None
+
+        limpo = normalizar(comando)
+
+        if limpo in DESPEDIDAS:
+            voz.falar(frase("adeus"), turno)
+            voz.esperar(6)
+            self.desligar()
+            return None
+
+        medicao.tipo = "comando"
+        resposta = (frase("sim") if limpo in {"", "ei", "oi", "ola"}
+                    else self._especial(comando))
+
+        if resposta is None:
+            acao = automacao.interpretar(comando)
+
+            if acao:
+                painel.publicar(estado="executando", nivel=0)
+
+                try:
+                    resposta = acao.fazer()
+                except Exception as erro:
+                    registrar_erro(erro)
+                    print(f"ERRO: {erro}")
+                    resposta = ajustar("Não consegui fazer isso, senhor. "
+                                       "O motivo está no registro de erros.")
+
+                cerebro.conversa.acrescentar(
+                    comando, resposta,
+                    so_local=ajustes["modo"] == "local" or memoria.eh_trabalho(comando)
+                )
+
+        if resposta is not None:
+            medicao.marcar("frase")
+            print(f"Jarvis: {resposta}")
+            voz.falar(resposta, turno)
+        else:
+            medicao.tipo = "ia"
+            painel.publicar(estado="pensando", nivel=0)
+            print("Jarvis: ", end="")
+            trabalho = threading.Thread(
+                target=self._pensar, args=(comando, turno, medicao), daemon=True
+            )
+            trabalho.start()
+
+        painel.publicar(timers=automacao.listar_timers())
+        proxima = self.acompanhar(turno, trabalho)
+
+        if medicao.tipo == "ia":
+            painel.publicar(cerebro=(
+                cerebro.quem_respondeu if ajustes["modo"] == "nuvem" else "só neste PC"
+            ), timers=automacao.listar_timers())
+
+        medicao.marcar("fim")
+        medicao.salvar()
+        print(f"\n[{medicao.resumo()}]")
+
+        return proxima
+
+    # CICLO PRINCIPAL
+
+    def _carregar(self):
+        """Ouvido e voz carregam ao mesmo tempo, uma vez só."""
+        partes = [ouvido.em_paralelo(ouvido.carregar), ouvido.em_paralelo(voz.carregar)]
+        automacao.configurar_aviso(self.avisar)
+        automacao.preparar()
+        voz.configurar(self._ao_falar)
+        cerebro.aquecer()
+
+        for parte in partes:
+            parte.result()
+
+        threading.Thread(target=self._mostrar_voz, daemon=True).start()
+
+    def _passo(self):
+        """Uma volta do ciclo: esperar, ouvir e responder."""
+        if self.mudo:
+            self.escuta.desligar()
+            painel.publicar(estado="falando" if voz.ocupada() else "mudo")
+            self.conversando = False
+            time.sleep(0.1)
+            return
+
+        self.escuta.ligar()
+
+        if voz.ocupada():
+            self.acompanhar()
+            return
+
+        painel.publicar(
+            estado="ouvindo" if self.conversando else "espera", aviso="", nivel=0
+        )
+        self.turno = None
+
+        if self.conversando:
+            fala = self.escuta.ouvir(ajustes["escuta"]["janela_conversa"])
+        else:
+            voz.descansar()
+            fala = self.escuta.ouvir()
+
+        if fala is None:
+            if not voz.ocupada():
+                self.conversando = False
+            return
+
+        while fala and not self.encerrar.is_set():
+            if not normalizar(fala.texto):
+                return              # só barulho
+            fala = self.atender(fala)
+
+    def iniciar(self):
+        print("=" * 45)
+        print(f"        J.A.R.V.I.S. {config.VERSAO}")
+        print("   Diga \"Jarvis\" e o que você precisa")
+        print("=" * 45)
+
+        if painel.iniciar() == painel.JA_ABERTO:
+            print("Já existe um Jarvis aberto. Abri o painel dele.")
+            painel.mostrar_janela()
+            return
+
+        self._mostrar_cerebro()
+        self._carregar()
+        voz.falar(frase("pronto"))
+        voz.preparar(frases_comuns())
+
+        falhas = 0
+
+        while not self.encerrar.is_set():
+            try:
+                self._passo()
+                falhas = 0
+
+            except KeyboardInterrupt:
+                print("\nJarvis encerrado.")
+                self.desligar()
+
+            except Exception as erro:
+                falhas += 1
+                self._tratar_falha(erro, falhas)
+
+        self.escuta.desligar()
+        voz.fechar()
+
+    def _tratar_falha(self, erro, falhas):
+        sem_microfone = isinstance(erro, SemMicrofone)
+        print(f"\nERRO: {erro}")
+
+        if falhas == 1:
+            registrar_erro(erro)
+            voz.falar(ajustar(
+                "Perdi o microfone, senhor. Vou continuar procurando."
+                if sem_microfone else "Tive um problema, senhor. Já me recuperei."
+            ))
+            voz.esperar(8)
+
+        self.conversando = False
+        painel.publicar(estado="erro", nivel=0, aviso=(
+            "Microfone não encontrado. Verifique se ele está conectado."
+            if sem_microfone else str(erro)[:150]
+        ))
+
+        # Tenta de novo cada vez mais devagar, até 15 segundos
+        self.encerrar.wait(min(2 ** falhas, 15) if sem_microfone else 1)
+
+        if sem_microfone and not self.encerrar.is_set() and not self.mudo:
+            try:
+                self.escuta.recuperar()
+            except SemMicrofone:
+                pass
+
+
+def iniciar():
+    Jarvis().iniciar()
 
 
 if __name__ == "__main__":
     iniciar()
     painel.publicar(estado="desligado", voce="", jarvis="", timers=[])
-    time.sleep(0.3)
+    time.sleep(0.4)

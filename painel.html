@@ -71,6 +71,46 @@
   }
   button:hover { background: #1a2226; }
   button:focus-visible { outline: 2px solid var(--texto); outline-offset: 2px; }
+  button[aria-pressed="true"] { border-color: #b9574f; color: #f0a9a2; }
+  footer > span:last-child { display: flex; gap: 10px; align-items: center; }
+  footer button { margin-left: 0; }
+  #parar { position: absolute; inset: 0; margin: auto; padding: 0; border: 0;
+           border-radius: 50%; width: min(62vmin, 62%); height: min(62vmin, 100%);
+           visibility: hidden; }
+  #parar:hover { background: none; }
+  .falando #parar { visibility: visible; }
+
+  #ajustes {
+    position: fixed; inset: 0 0 0 auto; width: min(400px, 100%);
+    background: #11171a; border-left: 1px solid var(--linha);
+    padding: 22px; overflow-y: auto; font-size: 15px;
+    transform: translateX(100%); visibility: hidden;
+    transition: transform .25s, visibility .25s;
+  }
+  #ajustes.aberto { transform: none; visibility: visible; }
+  #ajustes header { align-items: center; margin-bottom: 18px; }
+  #ajustes h2 { font-size: 20px; font-weight: 400; }
+  #ajustes h3 { font-size: 15px; font-weight: 400; color: var(--texto);
+                margin: 26px 0 10px; padding-top: 18px; border-top: 1px solid var(--linha); }
+  #ajustes p { color: var(--apagado); font-size: 14px; line-height: 1.4; margin: 6px 0; }
+  .grupo { display: flex; flex-wrap: wrap; gap: 8px; }
+  .grupo button { margin: 0; }
+  .grupo button.ativo { border-color: #5ee0c4; color: #5ee0c4; }
+  .controle { display: grid; grid-template-columns: 8.2em 1fr 3.2em; gap: 10px;
+              align-items: center; padding: 5px 0; }
+  .controle output { text-align: right; color: var(--apagado);
+                     font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: #92c8ff; }
+  input[type=text], textarea {
+    width: 100%; font: inherit; color: var(--texto); background: var(--fundo);
+    border: 1px solid #3a464c; border-radius: 6px; padding: 7px 9px;
+  }
+  textarea { min-height: 5em; resize: vertical; }
+  .lembranca { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; margin: 6px 0; }
+  .lembranca button { margin: 0; padding: 5px 9px; }
+  summary { cursor: pointer; padding: 6px 0; color: var(--apagado); }
+  #recado { color: #f0a9a2; min-height: 1.3em; }
+
   @media (max-height: 460px) {
     footer, #voce { display: none; }
     #falas { min-height: 3em; }
@@ -85,39 +125,87 @@
 <main>
   <canvas id="nucleo" aria-hidden="true"></canvas>
   <div id="estado" role="status"></div>
+  <button id="parar" type="button" aria-label="Parar de falar" title="Parar de falar (Esc)"></button>
 </main>
 <div id="falas"><p id="voce"></p><p id="jarvis"></p></div>
-<footer><span id="cerebro"></span><span>F11 para tela cheia <button id="desligar" type="button">Desligar</button></span></footer>
+<footer><span id="cerebro"></span><span>
+  <button id="microfone" type="button" aria-pressed="false">Desativar microfone</button>
+  <button id="abrir" type="button" aria-expanded="false">Ajustes</button>
+  <button id="desligar" type="button">Desligar</button>
+</span></footer>
+
+<aside id="ajustes" aria-label="Ajustes">
+  <header><h2>Ajustes</h2><button id="fechar" type="button">Fechar</button></header>
+  <p id="recado" role="alert"></p>
+
+  <div class="grupo" id="modos"></div>
+  <p id="sobre-modo"></p>
+
+  <h3>Voz</h3>
+  <div class="grupo" id="perfis"></div>
+  <p><button id="testar" type="button" style="margin:6px 0 0">Ouvir esta voz</button></p>
+  <details><summary>Ajuste fino deste perfil</summary>
+    <div id="voz"></div>
+    <button id="restaurar" type="button" style="margin:8px 0 0">Voltar ao original</button>
+  </details>
+
+  <h3>Personalidade</h3>
+  <div id="personalidade"></div>
+
+  <h3>Conversa</h3>
+  <label><input type="checkbox" id="interromper"> Parar quando eu disser “pare” ou “chega”</label>
+
+  <h3>Memória</h3>
+  <p>As lembranças de trabalho ficam fora das perguntas enviadas para a nuvem.</p>
+  <div id="memorias"></div>
+  <form id="nova" class="lembranca">
+    <input type="text" id="texto-novo" aria-label="Nova lembrança" placeholder="Nova lembrança">
+    <button type="submit">Guardar</button>
+  </form>
+
+  <h3>Assuntos de trabalho</h3>
+  <p>Perguntas com estas expressões são respondidas pela IA deste PC. Uma por linha.</p>
+  <textarea id="palavras" aria-label="Assuntos de trabalho"></textarea>
+</aside>
 
 <script>
 const $ = id => document.getElementById(id);
 const MODOS = {
-  iniciando: ["Iniciando", [125, 138, 144]],
-  espera:    ["Diga “Jarvis”", [125, 150, 160]],
-  ouvindo:   ["Ouvindo", [94, 224, 196]],
-  pensando:  ["Pensando", [242, 178, 92]],
-  falando:   ["Falando", [146, 200, 255]],
-  desligado: ["Desligado", [84, 94, 99]],
+  iniciando:     ["Iniciando", [125, 138, 144]],
+  espera:        ["Diga “Jarvis”", [125, 150, 160]],
+  ouvindo:       ["Ouvindo", [94, 224, 196]],
+  interpretando: ["Interpretando", [150, 212, 150]],
+  pensando:      ["Pensando", [242, 178, 92]],
+  executando:    ["Executando", [206, 182, 255]],
+  falando:       ["Respondendo", [146, 200, 255]],
+  mudo:          ["Microfone desativado", [176, 104, 98]],
+  erro:          ["Erro", [226, 110, 100]],
+  desligado:     ["Desligado", [84, 94, 99]],
 };
+const OCUPADO = ["interpretando", "pensando", "executando", "iniciando"];
 const calmo = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-let dados = { estado: "iniciando", timers: [], nivel: 0 };
-let onda = null, inicioOnda = 0;
+let dados = { estado: "iniciando", timers: [], nivel: 0, microfone: true };
 
 function aplicar(novo) {
-  if (novo.onda && (!onda || novo.onda.id !== onda.id)) {
-    onda = novo.onda;
-    inicioOnda = performance.now();
+  dados = { ...dados, ...novo };
+  const [nome, cor] = MODOS[dados.estado] || MODOS.espera;
+
+  if ("estado" in novo) {
+    $("estado").textContent = nome;
+    document.documentElement.style.setProperty("--cor", `rgb(${cor})`);
+    document.body.classList.toggle("falando", dados.estado === "falando");
   }
-  dados = novo;
-  const [nome, cor] = MODOS[novo.estado] || MODOS.espera;
-  $("estado").textContent = nome;
-  document.documentElement.style.setProperty("--cor", `rgb(${cor})`);
-  $("voce").textContent = novo.voce || "";
-  $("jarvis").textContent = novo.jarvis || "";
-  const tempo = novo.tempo == null ? "" :
-    ", respondeu em " + novo.tempo.toLocaleString("pt-BR", { minimumFractionDigits: 1 }) + " s";
-  $("cerebro").textContent = novo.cerebro ? "Cérebro: " + novo.cerebro + tempo : "";
+  $("voce").textContent = dados.aviso ? "" : dados.voce || "";
+  $("jarvis").textContent = dados.aviso || dados.jarvis || "";
+
+  const tempo = dados.tempo == null ? "" :
+    ", respondeu em " + dados.tempo.toLocaleString("pt-BR", { minimumFractionDigits: 1 }) + " s";
+  $("cerebro").textContent = dados.cerebro ? "Cérebro: " + dados.cerebro + tempo : "";
+
+  const mudo = !dados.microfone;
+  $("microfone").setAttribute("aria-pressed", mudo);
+  $("microfone").textContent = mudo ? "Ativar microfone" : "Desativar microfone";
 }
 
 const fonte = new EventSource("/eventos");
@@ -127,10 +215,137 @@ fonte.onmessage = e => {
   clearTimeout(fechando);
   if (dados.estado === "desligado") fechando = setTimeout(() => window.close(), 2000);
 };
-$("desligar").onclick = () =>
-  fetch("/desligar", { method: "POST", headers: { "X-Jarvis": "painel" } }).catch(() => {});
-fonte.onerror = () => aplicar({ ...dados, estado: "desligado", timers: [], nivel: 0,
-                                voce: "", jarvis: "" });
+fonte.onerror = () => aplicar({ estado: "desligado", timers: [], nivel: 0, voce: "", jarvis: "", aviso: "" });
+
+async function pedir(acao, dadosDoPedido = {}) {
+  try {
+    const resposta = await fetch("/acao", {
+      method: "POST", headers: { "X-Jarvis": "painel" },
+      body: JSON.stringify({ acao, ...dadosDoPedido }),
+    });
+    const corpo = await resposta.json();
+    $("recado").textContent = corpo.ok ? "" : corpo.erro;
+    return corpo.ok ? corpo.dados : undefined;
+  } catch {
+    return undefined;            // o Jarvis foi desligado
+  }
+}
+
+$("desligar").onclick = () => pedir("desligar");
+$("microfone").onclick = () => pedir("microfone", { ligado: !dados.microfone });
+$("parar").onclick = () => pedir("parar");
+addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if (dados.estado === "falando") pedir("parar");
+  else mostrarAjustes(false);
+});
+
+// Ajustes
+const NOMES = {
+  elegancia: "Elegância", inteligencia: "Inteligência", formalidade: "Formalidade",
+  objetividade: "Objetividade", sarcasmo: "Sarcasmo", humor: "Humor", proatividade: "Proatividade",
+  tom: "Tom (semitons)", corpo: "Corpo", velocidade: "Velocidade", graves: "Graves (dB)",
+  presenca: "Dicção (dB)", volume: "Volume", reverberacao: "Reverberação",
+  efeitos: "Efeitos", intervalo: "Pausa (s)",
+};
+const PASSOS = { tom: .5, corpo: .1, velocidade: .01, graves: .5, presenca: .5, volume: .05, intervalo: .02 };
+
+function controle(nome, valor, [min, max], aoMudar) {
+  const linha = document.createElement("label"), barra = document.createElement("input"),
+        saida = document.createElement("output"), texto = document.createElement("span");
+  linha.className = "controle";
+  texto.textContent = NOMES[nome];
+  Object.assign(barra, { type: "range", min, max, step: PASSOS[nome] || 1, value: valor });
+  const mostrar = () => saida.textContent = Number(barra.value).toLocaleString("pt-BR");
+  barra.oninput = mostrar;
+  barra.onchange = () => aoMudar(Number(barra.value));
+  mostrar();
+  linha.append(texto, barra, saida);
+  return linha;
+}
+
+function botao(texto, ativo, aoClicar) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = texto;
+  b.className = ativo ? "ativo" : "";
+  b.setAttribute("aria-pressed", "false");
+  if (ativo) b.setAttribute("aria-current", "true");
+  b.onclick = aoClicar;
+  return b;
+}
+
+function desenharAjustes(a) {
+  if (!a) return;
+  const local = a.modo === "local";
+  const trocar = modo => async () => { await pedir("modo", { modo }); desenharAjustes(await pedirMantendo("ajustes")); };
+  $("modos").replaceChildren(botao("Nuvem (rápido)", !local, trocar("nuvem")),
+                             botao("Só neste PC", local, trocar("local")));
+  $("sobre-modo").textContent = local
+    ? "Nada do que você fala sai deste computador, a não ser as buscas que você pedir. As respostas são mais lentas e simples."
+    : "Depois do “Jarvis”, sua fala e a pergunta vão para o Groq. Para assuntos da empresa, use “Só neste PC”.";
+
+  $("perfis").replaceChildren(...Object.entries(a.perfis).map(([id, nome]) =>
+    botao(nome, id === a.perfil, async () => {
+      desenharAjustes(await pedir("perfil", { perfil: id }));
+      pedir("testar_voz");
+    })));
+  $("voz").replaceChildren(...Object.keys(a.limites).filter(n => n in a.voz).map(n =>
+    controle(n, a.voz[n], a.limites[n], valor => pedir("voz", { nome: n, valor }))));
+  $("personalidade").replaceChildren(...Object.entries(a.personalidade).map(([n, v]) =>
+    controle(n, v, [0, 100], valor => pedir("personalidade", { nome: n, valor }))));
+  $("interromper").checked = a.interromper;
+  $("palavras").value = a.palavras_trabalho.join("\n");
+}
+
+// Atualiza sem apagar um recado de erro que acabou de aparecer
+async function pedirMantendo(acao) {
+  const recado = $("recado").textContent, resposta = await pedir(acao);
+  $("recado").textContent ||= recado;
+  return resposta;
+}
+
+async function desenharMemorias() {
+  const lista = await pedir("memorias") || [];
+  $("memorias").replaceChildren(...lista.map(m => {
+    const linha = document.createElement("div"), texto = document.createElement("input");
+    linha.className = "lembranca";
+    Object.assign(texto, { type: "text", value: m.texto });
+    texto.setAttribute("aria-label", "Lembrança");
+    texto.onchange = () => pedir("memoria_corrigir", { id: m.id, texto: texto.value });
+    const tipo = botao(m.tipo === "trabalho" ? "Trabalho" : "Pessoal", false, async () => {
+      await pedir("memoria_corrigir", { id: m.id, tipo: m.tipo === "trabalho" ? "pessoal" : "trabalho" });
+      desenharMemorias();
+    });
+    tipo.title = "Trocar entre pessoal e trabalho";
+    let certeza = false;
+    const excluir = botao("Excluir", false, async () => {
+      if (!certeza) { certeza = true; excluir.textContent = "Confirmar"; return; }
+      await pedir("memoria_excluir", { id: m.id });
+      desenharMemorias();
+    });
+    linha.append(texto, tipo, excluir);
+    return linha;
+  }));
+}
+
+async function mostrarAjustes(aberto) {
+  $("ajustes").classList.toggle("aberto", aberto);
+  $("abrir").setAttribute("aria-expanded", aberto);
+  if (aberto) { desenharAjustes(await pedir("ajustes")); desenharMemorias(); }
+}
+$("abrir").onclick = () => mostrarAjustes(!$("ajustes").classList.contains("aberto"));
+$("fechar").onclick = () => mostrarAjustes(false);
+$("testar").onclick = () => pedir("testar_voz");
+$("restaurar").onclick = async () => desenharAjustes(await pedir("voz_restaurar"));
+$("interromper").onchange = e => pedir("interromper", { ligado: e.target.checked });
+$("palavras").onchange = e => pedir("palavras_trabalho", { palavras: e.target.value.split("\n") });
+$("nova").onsubmit = async e => {
+  e.preventDefault();
+  await pedir("memoria_guardar", { texto: $("texto-novo").value });
+  $("texto-novo").value = "";
+  desenharMemorias();
+};
 
 function relogio() {
   const agora = new Date();
@@ -159,18 +374,24 @@ const TRACOS = 144;
 const historico = new Float32Array(TRACOS);
 let posicao = 0, ultimoTraco = 0, nivel = 0, cor = [125, 138, 144];
 
-function alvoDoNivel(t) {
-  if (dados.estado === "falando" && onda) {
-    return onda.v[Math.floor((t - inicioOnda) / onda.ms)] || 0;
-  }
+// Volume real: do microfone enquanto ouve, da voz enquanto fala
+function alvoDoNivel() {
+  if (dados.estado === "falando") return Math.min(1, dados.nivel * 4.2);
   if (dados.estado === "espera" || dados.estado === "ouvindo") {
     return Math.min(1, Math.sqrt(dados.nivel * 12));
   }
   return 0;
 }
 
+let quadroAnterior = 0;
+
 function desenhar(t) {
   requestAnimationFrame(desenhar);
+  // Parado, 20 quadros por segundo bastam e poupam o processador
+  const parado = ["espera", "mudo", "erro", "desligado"].includes(dados.estado) && nivel < .05;
+  if (t - quadroAnterior < (parado ? 50 : 15)) return;
+  const passo = Math.min(3, (t - quadroAnterior) / 16.7);
+  quadroAnterior = t;
   const dpr = devicePixelRatio || 1, w = tela.clientWidth, h = tela.clientHeight;
   if (tela.width !== Math.round(w * dpr) || tela.height !== Math.round(h * dpr)) {
     tela.width = Math.round(w * dpr);
@@ -179,9 +400,9 @@ function desenhar(t) {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
 
-  nivel += (alvoDoNivel(t) - nivel) * .22;
+  nivel += (alvoDoNivel() - nivel) * (1 - Math.pow(.76, passo));
   const alvo = (MODOS[dados.estado] || MODOS.espera)[1];
-  cor = cor.map((c, i) => c + (alvo[i] - c) * .06);
+  cor = cor.map((c, i) => c + (alvo[i] - c) * (1 - Math.pow(.92, passo)));
   const tinta = a => `rgba(${cor.map(Math.round)},${a})`;
 
   if (t - ultimoTraco > 70) {
@@ -191,7 +412,7 @@ function desenhar(t) {
   }
 
   const cx = w / 2, cy = h / 2, r = Math.min(w, h) * .36;
-  const pensando = dados.estado === "pensando";
+  const pensando = OCUPADO.includes(dados.estado);
 
   g.lineWidth = Math.max(1.5, r * .011);
   g.lineCap = "round";

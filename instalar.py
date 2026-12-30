@@ -1,10 +1,13 @@
-"""Cria os ícones do Jarvis no Windows.
+"""Prepara o Jarvis no Windows: baixa o que falta e cria os ícones.
 
-    python instalar.py            cria os ícones
+Normalmente é chamado pelo instalar.bat.
+
+    python instalar.py            instala
     python instalar.py --remover  apaga os ícones
 """
 
 import os
+import shutil
 import subprocess
 import sys
 
@@ -52,7 +55,44 @@ def rodar(script, local, argumentos="", tecla=""):
     return resultado.returncode == 0
 
 
+def baixar():
+    """Voz, reconhecimento de fala e IA local. Só o que ainda não existe."""
+    from config import MODELO, MODELO_OUVIDO, ajustes
+
+    voz = ajustes["voz"]["modelo"]
+
+    if not (PASTA / f"{voz}.onnx").exists():
+        print(f"Baixando a voz {voz}...")
+        subprocess.run([sys.executable, "-m", "piper_tts.download_voices", voz],
+                       cwd=PASTA)
+
+    print("Conferindo o reconhecimento de voz...")
+    from faster_whisper import WhisperModel
+
+    try:
+        WhisperModel(MODELO_OUVIDO, device="cpu", compute_type="int8",
+                     local_files_only=True)
+    except Exception:
+        print("Baixando (cerca de 150 MB)...")
+        WhisperModel(MODELO_OUVIDO, device="cpu", compute_type="int8")
+
+    if not shutil.which("ollama"):
+        print("\nO Ollama não está instalado. Sem ele, o modo \"Só neste PC\" não "
+              "responde perguntas.\nPara instalar: winget install --id Ollama.Ollama -e")
+        return
+
+    modelos = subprocess.run(["ollama", "list"], capture_output=True, text=True,
+                             errors="replace").stdout
+
+    if MODELO not in modelos:
+        print(f"Baixando a IA local {MODELO} (cerca de 2 GB)...")
+        subprocess.run(["ollama", "pull", MODELO])
+
+
 def instalar():
+    baixar()
+    print()
+
     if not PYTHON.exists():
         print(f"Não encontrei {PYTHON}.")
         return
