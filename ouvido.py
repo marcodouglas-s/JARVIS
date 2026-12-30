@@ -45,6 +45,16 @@ modelo = WhisperModel(
 print("Reconhecimento de voz carregado!")
 
 
+def _ao_medir(volume):
+    pass
+
+
+def configurar_ao_medir(funcao):
+    """Define quem recebe o volume do microfone, 10 vezes por segundo."""
+    global _ao_medir
+    _ao_medir = funcao
+
+
 def gravar(espera_maxima):
     """Grava uma fala. Retorna (audio, taxa), ou (None, taxa) se ninguém falou."""
 
@@ -75,7 +85,9 @@ def gravar(espera_maxima):
 
             dados, _ = stream.read(bloco)
             audio = dados[:, 0].copy()
-            tem_som = np.sqrt(np.mean(audio ** 2)) > LIMITE_SILENCIO
+            volume = float(np.sqrt(np.mean(audio ** 2)))
+            tem_som = volume > LIMITE_SILENCIO
+            _ao_medir(volume)
 
             if not falando:
 

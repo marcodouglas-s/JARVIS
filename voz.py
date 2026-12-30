@@ -73,6 +73,18 @@ def aplicar_efeitos(taxa, audio):
     return saida.getvalue()
 
 
+def medir_onda(wav, ms=50):
+    """Volume da fala (0 a 1) a cada 50 ms, para animar o painel."""
+    taxa, audio = wavfile.read(io.BytesIO(wav))
+    tamanho = max(1, taxa * ms // 1000)
+    partes = [audio[i:i + tamanho].astype(np.float64)
+              for i in range(0, len(audio), tamanho)]
+    volumes = np.array([np.sqrt(np.mean(p ** 2)) for p in partes])
+    maximo = volumes.max(initial=0) or 1
+
+    return {"ms": ms, "v": [round(float(v / maximo), 2) for v in volumes]}
+
+
 def gerar_audio(texto):
     texto = limpar_texto(texto)
 
@@ -95,6 +107,16 @@ _textos = queue.Queue()
 _audios = queue.Queue()
 
 
+def _ao_falar(texto, onda):
+    pass
+
+
+def configurar_ao_falar(funcao):
+    """Define quem é avisado quando cada frase começa a tocar."""
+    global _ao_falar
+    _ao_falar = funcao
+
+
 def _preparar():
     while True:
         texto = _textos.get()
@@ -103,7 +125,7 @@ def _preparar():
             audio = gerar_audio(texto)
 
             if audio:
-                _audios.put(audio)
+                _audios.put((texto, audio))
 
         except Exception as erro:
             print(f"Erro ao gerar voz: {erro}")
@@ -114,9 +136,10 @@ def _preparar():
 
 def _tocar():
     while True:
-        audio = _audios.get()
+        texto, audio = _audios.get()
 
         try:
+            _ao_falar(texto, medir_onda(audio))
             winsound.PlaySound(audio, winsound.SND_MEMORY)
 
         except Exception as erro:

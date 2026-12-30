@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 import unicodedata
 import webbrowser
 
@@ -240,12 +241,32 @@ def _abrir(pedido):
 # TIMERS E LEMBRETES
 
 _avisar = print
+_timers = {}   # relógio -> {"nome", "fim"}
 
 
 def configurar_aviso(funcao):
     """Define quem fala quando um timer termina."""
     global _avisar
     _avisar = funcao
+
+
+def listar_timers():
+    return sorted(_timers.values(), key=lambda t: t["fim"])
+
+
+def _cancelar_timers():
+    quantidade = len(_timers)
+
+    for relogio in list(_timers):
+        relogio.cancel()
+
+    _timers.clear()
+
+    if not quantidade:
+        return "Não há nenhum timer ligado, senhor."
+
+    return ("Timer cancelado, senhor." if quantidade == 1
+            else f"Cancelei {quantidade} timers, senhor.")
 
 
 UNIDADES = {"segundo": 1, "minuto": 60, "hora": 3600}
@@ -287,8 +308,16 @@ def _timer(comando):
         if assunto else f"Senhor, o tempo de {duracao} acabou."
     )
 
-    relogio = threading.Timer(segundos, lambda: _avisar(aviso))
+    def terminou():
+        _timers.pop(relogio, None)
+        _avisar(aviso)
+
+    relogio = threading.Timer(segundos, terminou)
     relogio.daemon = True
+    _timers[relogio] = {
+        "nome": assunto or f"Timer de {duracao}",
+        "fim": time.time() + segundos
+    }
     relogio.start()
 
     return (
@@ -385,6 +414,10 @@ def executar(texto):
         apagado = memoria.apagar(achou[1])
         return (f"Esqueci que {apagado}." if apagado
                 else "Não encontrei isso na minha memória, senhor.")
+
+    if re.match(r"(?:cancela|cancele|para|pare|apaga|apague)\s+(?:o |os |meu |meus )?"
+                r"(?:timer|timers|temporizador|alarme|lembrete|lembretes)\b", comando):
+        return _cancelar_timers()
 
     # Timer e lembrete
     if re.match(r"(?:me )?(?:lembr[ae]|avis[ae])(?: me)?\b", comando) or re.match(

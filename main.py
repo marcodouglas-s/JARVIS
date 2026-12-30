@@ -1,14 +1,18 @@
 import difflib
+import itertools
 import re
 import threading
 import time
 
+import cerebro
 import nuvem
+import painel
 
-from automacao import configurar_aviso, executar, normalizar
+from automacao import configurar_aviso, executar, listar_timers, normalizar
 from cerebro import pensar
-from ouvido import melhorar, ouvir
-from voz import enfileirar, esperar, falar
+from ouvido import configurar_ao_medir, melhorar, ouvir
+from registro import registrar_erro
+from voz import configurar_ao_falar, enfileirar, esperar, falar
 
 
 # CONFIGURAÇÕES
@@ -24,12 +28,20 @@ DESPEDIDAS = {
 }
 
 aviso_tocou = threading.Event()
+frases = itertools.count(1)
+
+
+def ao_falar(texto, onda):
+    """Cada frase aparece no painel no momento em que é falada."""
+    onda["id"] = next(frases)
+    painel.publicar(estado="falando", jarvis=texto, onda=onda)
 
 
 def avisar(texto):
     """Chamado quando um timer termina, mesmo no meio da escuta."""
     aviso_tocou.set()
     print(f"\n⏰ {texto}")
+    painel.publicar(timers=listar_timers())
     enfileirar(texto)
 
 
@@ -58,7 +70,14 @@ def separar_chamado(texto):
 
 def responder(comando):
 
-    resposta = executar(comando)
+    if re.fullmatch(r"(?:abr[ae]|abrir|mostr[ae]|mostrar) (?:o |seu )?painel",
+                    normalizar(comando)):
+        resposta = ("Aqui está, senhor." if painel.abrir()
+                    else "O painel não está disponível, senhor.")
+    else:
+        resposta = executar(comando)
+
+    painel.publicar(timers=listar_timers())
 
     if resposta:
         print(f"Jarvis: {resposta}")
@@ -68,13 +87,14 @@ def responder(comando):
     for trecho in pensar(comando):
         enfileirar(trecho)
 
+    painel.publicar(cerebro=cerebro.ultimo_cerebro, timers=listar_timers())
     esperar()
 
 
 def iniciar():
 
     print("=" * 45)
-    print("        J.A.R.V.I.S. 4.0")
+    print("        J.A.R.V.I.S. 5.1")
     print("   Diga \"Jarvis\" e o que você precisa")
     print("=" * 45)
 
@@ -83,9 +103,19 @@ def iniciar():
     else:
         print("Cérebro: IA do PC (chave do Groq não encontrada)")
 
+    painel.publicar(cerebro="Groq" if nuvem.CHAVE else "IA do PC")
+
+    if painel.iniciar() == painel.JA_ABERTO:
+        print("Já existe um Jarvis aberto. Abri o painel dele.")
+        painel.mostrar_janela()
+        return
+
     configurar_aviso(avisar)
+    configurar_ao_falar(ao_falar)
+    configurar_ao_medir(lambda volume: painel.publicar(nivel=round(volume, 4)))
     falar("Sistemas prontos. É só me chamar, senhor.")
 
+    erros_seguidos = 0
     conversando = False
     print("\n💤 Aguardando você chamar...")
 
@@ -95,12 +125,14 @@ def iniciar():
 
             esperar()
             aviso_tocou.clear()
+            painel.publicar(estado="ouvindo" if conversando else "espera", nivel=0)
 
             if conversando:
                 texto = ouvir(espera=JANELA_CONVERSA)
             else:
                 texto = ouvir(espera=ESPERA_CHAMADO, silencioso=True)
 
+            erros_seguidos = 0
             chamado, comando = separar_chamado(texto)
 
             # O microfone pode ter captado o próprio Jarvis avisando
@@ -118,11 +150,14 @@ def iniciar():
                 conversando = False
                 continue
 
+            painel.publicar(estado="pensando", jarvis="", voce=texto)
+
             # Daqui para frente é com você: usa o ouvido mais preciso
             texto = melhorar(texto)
             comando = separar_chamado(texto)[1]
 
             print(f"\nVocê: {texto}")
+            painel.publicar(voce=texto)
             conversando = True
 
             if normalizar(comando) in {"", "ei", "oi", "ola"}:
@@ -141,9 +176,19 @@ def iniciar():
 
         except Exception as erro:
             print(f"\nERRO: {erro}")
-            enfileirar("Desculpe, senhor. Tive um problema. Veja o terminal.")
-            time.sleep(1)
+            registrar_erro(erro)
+            erros_seguidos += 1
+            conversando = False
+
+            # Se o problema continuar (microfone desconectado, por exemplo),
+            # avisa uma vez só e tenta de novo cada vez mais devagar
+            if erros_seguidos == 1:
+                enfileirar("Desculpe, senhor. Tive um problema.")
+
+            time.sleep(min(2 ** erros_seguidos, 30))
 
 
 if __name__ == "__main__":
     iniciar()
+    painel.publicar(estado="desligado", voce="", jarvis="", timers=[])
+    time.sleep(0.3)

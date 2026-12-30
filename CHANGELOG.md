@@ -1,5 +1,25 @@
 # Histórico de versões
 
+## 5.1 (30/12/2026)
+
+### Novo
+- Abre por ícone na Área de Trabalho, no Menu Iniciar ou com Ctrl+Alt+J, sem VS Code e sem terminal.
+- Pode ligar junto com o Windows, em segundo plano.
+- Botão "Desligar" no painel.
+- Erros guardados em `jarvis_erros.txt`, sem registrar as falas.
+
+### Corrigido
+- Abrir o Jarvis duas vezes não liga dois ao mesmo tempo: mostra o painel do que já está aberto.
+- Com o microfone desconectado, ele avisa uma vez em vez de repetir o erro sem parar.
+
+## 5.0 (30/12/2026)
+
+### Novo
+- Painel visual que mostra quando ele espera, ouve, pensa e fala.
+- O painel reage ao volume do microfone e à voz do Jarvis.
+- Relógio, contagem dos timers e legenda da conversa na tela.
+- Comandos "mostra o painel" e "cancela o timer".
+
 ## 4.0 (29/12/2026)
 
 ### Novo

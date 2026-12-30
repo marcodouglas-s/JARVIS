@@ -1,6 +1,7 @@
 # Dados pessoais
 memoria*.json
 anotacoes.txt
+jarvis_erros.txt
 
 # Chaves e segredos
 .env

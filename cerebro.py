@@ -29,7 +29,7 @@ FERRAMENTAS = [{
             "'pesquisa X no youtube'; 'toca X'; 'pausa'; 'proxima musica'; "
             "'musica anterior'; 'volume 30'; 'aumenta o volume'; "
             "'abaixa o volume'; 'mudo'; 'timer de 10 minutos'; "
-            "'me lembra de X em 10 minutos'; 'anota X'; "
+            "'cancela o timer'; 'me lembra de X em 10 minutos'; 'anota X'; "
             "'abre anotacoes'; 'previsao do tempo'; 'que horas sao'; "
             "'que dia e hoje'; 'bloqueia a tela'; 'lembra que X' "
             "(guarda um fato sobre Marco, só quando ele pedir)."
@@ -48,6 +48,8 @@ FERRAMENTAS = [{
 }]
 
 historico = []
+
+ultimo_cerebro = ""   # quem respondeu por último, para o painel
 
 
 def separar_frase(trecho):
@@ -133,12 +135,16 @@ def conversar_ollama(mensagens):
 
 
 def gerar(pergunta):
+    global ultimo_cerebro
+    ultimo_cerebro = "Groq"
+
     try:
         yield from nuvem.conversar(
             montar_mensagens(pergunta, REGRAS_ACOES), FERRAMENTAS
         )
 
     except nuvem.SemNuvem as motivo:
+        ultimo_cerebro = "IA do PC"
         print(f"[usando a IA do PC: {motivo}]")
         yield from conversar_ollama(
             montar_mensagens(pergunta, REGRAS_SEM_ACOES)

@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Jarvis</title>
+<style>
+  :root {
+    --fundo: #0c1013;
+    --texto: #e6ecee;
+    --apagado: #7d8a90;
+    --linha: #232c31;
+    --cor: #7d8a90;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    padding: clamp(14px, 3vmin, 32px);
+    background: var(--fundo);
+    color: var(--texto);
+    font-family: Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+    overflow: hidden;
+  }
+  header { display: flex; justify-content: space-between; gap: 24px; }
+  #hora {
+    font-size: clamp(28px, 6vmin, 56px);
+    font-weight: 300;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  #data { margin-top: 6px; color: var(--apagado); font-size: 15px; }
+  #timers {
+    list-style: none; padding: 0; text-align: right; font-size: 15px;
+    max-width: 50%;
+  }
+  #timers li { margin-bottom: 6px; overflow-wrap: anywhere; }
+  #timers b {
+    font-weight: 400; font-size: 20px; margin-left: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+  main { position: relative; min-height: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #estado {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    font-size: clamp(15px, 2.6vmin, 22px); color: var(--cor);
+    transition: color .4s;
+  }
+  #falas {
+    min-height: 6.4em; max-width: 46em; margin: 0 auto; text-align: center;
+    display: flex; flex-direction: column; justify-content: center; gap: 8px;
+  }
+  #voce { color: var(--apagado); font-size: 16px; }
+  #jarvis { font-size: clamp(18px, 3vmin, 26px); line-height: 1.35; text-wrap: balance; }
+  #voce, #jarvis {
+    display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden;
+    -webkit-line-clamp: 2;
+  }
+  #jarvis { -webkit-line-clamp: 3; }
+  footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--linha);
+    color: var(--apagado); font-size: 14px;
+  }
+  button {
+    margin-left: 14px; padding: 5px 12px; font: inherit; cursor: pointer;
+    color: var(--texto); background: none;
+    border: 1px solid #3a464c; border-radius: 6px;
+  }
+  button:hover { background: #1a2226; }
+  button:focus-visible { outline: 2px solid var(--texto); outline-offset: 2px; }
+  @media (max-height: 460px) {
+    footer, #voce { display: none; }
+    #falas { min-height: 3em; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div><div id="hora"></div><div id="data"></div></div>
+  <ul id="timers" aria-label="Timers"></ul>
+</header>
+<main>
+  <canvas id="nucleo" aria-hidden="true"></canvas>
+  <div id="estado" role="status"></div>
+</main>
+<div id="falas"><p id="voce"></p><p id="jarvis"></p></div>
+<footer><span id="cerebro"></span><span>F11 para tela cheia <button id="desligar" type="button">Desligar</button></span></footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const MODOS = {
+  iniciando: ["Iniciando", [125, 138, 144]],
+  espera:    ["Diga “Jarvis”", [125, 150, 160]],
+  ouvindo:   ["Ouvindo", [94, 224, 196]],
+  pensando:  ["Pensando", [242, 178, 92]],
+  falando:   ["Falando", [146, 200, 255]],
+  desligado: ["Desligado", [84, 94, 99]],
+};
+const calmo = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+let dados = { estado: "iniciando", timers: [], nivel: 0 };
+let onda = null, inicioOnda = 0;
+
+function aplicar(novo) {
+  if (novo.onda && (!onda || novo.onda.id !== onda.id)) {
+    onda = novo.onda;
+    inicioOnda = performance.now();
+  }
+  dados = novo;
+  const [nome, cor] = MODOS[novo.estado] || MODOS.espera;
+  $("estado").textContent = nome;
+  document.documentElement.style.setProperty("--cor", `rgb(${cor})`);
+  $("voce").textContent = novo.voce || "";
+  $("jarvis").textContent = novo.jarvis || "";
+  $("cerebro").textContent = novo.cerebro ? "Cérebro: " + novo.cerebro : "";
+}
+
+const fonte = new EventSource("/eventos");
+let fechando;
+fonte.onmessage = e => {
+  aplicar(JSON.parse(e.data));
+  clearTimeout(fechando);
+  if (dados.estado === "desligado") fechando = setTimeout(() => window.close(), 2000);
+};
+$("desligar").onclick = () =>
+  fetch("/desligar", { method: "POST", headers: { "X-Jarvis": "painel" } }).catch(() => {});
+fonte.onerror = () => aplicar({ ...dados, estado: "desligado", timers: [], nivel: 0,
+                                voce: "", jarvis: "" });
+
+function relogio() {
+  const agora = new Date();
+  $("hora").textContent = agora.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  const dia = agora.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
+  $("data").textContent = dia[0].toUpperCase() + dia.slice(1);
+
+  $("timers").replaceChildren(...(dados.timers || []).slice(0, 4).map(t => {
+    const s = Math.max(0, Math.round(t.fim - agora / 1000));
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+    const dois = n => String(n).padStart(2, "0");
+    const li = document.createElement("li"), b = document.createElement("b");
+    b.textContent = (h ? h + ":" + dois(m) : m) + ":" + dois(s % 60);
+    li.append(t.nome, b);
+    return li;
+  }));
+}
+setInterval(relogio, 250);
+relogio();
+aplicar(dados);
+
+// Núcleo: o anel de traços guarda o som dos últimos segundos,
+// e as curvas do meio se movem com a voz de quem está falando.
+const tela = $("nucleo"), g = tela.getContext("2d");
+const TRACOS = 144;
+const historico = new Float32Array(TRACOS);
+let posicao = 0, ultimoTraco = 0, nivel = 0, cor = [125, 138, 144];
+
+function alvoDoNivel(t) {
+  if (dados.estado === "falando" && onda) {
+    return onda.v[Math.floor((t - inicioOnda) / onda.ms)] || 0;
+  }
+  if (dados.estado === "espera" || dados.estado === "ouvindo") {
+    return Math.min(1, Math.sqrt(dados.nivel * 12));
+  }
+  return 0;
+}
+
+function desenhar(t) {
+  requestAnimationFrame(desenhar);
+  const dpr = devicePixelRatio || 1, w = tela.clientWidth, h = tela.clientHeight;
+  if (tela.width !== Math.round(w * dpr) || tela.height !== Math.round(h * dpr)) {
+    tela.width = Math.round(w * dpr);
+    tela.height = Math.round(h * dpr);
+  }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+
+  nivel += (alvoDoNivel(t) - nivel) * .22;
+  const alvo = (MODOS[dados.estado] || MODOS.espera)[1];
+  cor = cor.map((c, i) => c + (alvo[i] - c) * .06);
+  const tinta = a => `rgba(${cor.map(Math.round)},${a})`;
+
+  if (t - ultimoTraco > 70) {
+    ultimoTraco = t;
+    posicao = (posicao + 1) % TRACOS;
+    historico[posicao] = nivel;
+  }
+
+  const cx = w / 2, cy = h / 2, r = Math.min(w, h) * .36;
+  const pensando = dados.estado === "pensando";
+
+  g.lineWidth = Math.max(1.5, r * .011);
+  g.lineCap = "round";
+  for (let i = 0; i < TRACOS; i++) {
+    const idade = (posicao - i + TRACOS) % TRACOS;
+    const ang = i / TRACOS * Math.PI * 2 - Math.PI / 2;
+    let v = historico[i], a = .16 + .8 * (1 - idade / TRACOS) * Math.min(1, v * 2 + .1);
+    if (pensando) {
+      const giro = ((i / TRACOS * 3 - t / 1400) % 1 + 1) % 1;
+      v = giro * giro * .35;
+      a = .15 + giro * .75;
+    }
+    const a1 = r * 1.06, a2 = a1 + r * (.035 + v * .26);
+    g.strokeStyle = tinta(a);
+    g.beginPath();
+    g.moveTo(cx + Math.cos(ang) * a1, cy + Math.sin(ang) * a1);
+    g.lineTo(cx + Math.cos(ang) * a2, cy + Math.sin(ang) * a2);
+    g.stroke();
+  }
+
+  const tempo = calmo ? 0 : t / 1000;
+  const forca = r * (.018 + nivel * .085 + (pensando ? .03 : 0));
+  for (let camada = 0; camada < 4; camada++) {
+    g.beginPath();
+    for (let i = 0; i <= 180; i++) {
+      const ang = i / 180 * Math.PI * 2;
+      const d = Math.sin(ang * 3 + tempo * (.7 + camada * .23) + camada * 1.7)
+              + Math.sin(ang * 5 - tempo * (1.1 - camada * .17) + camada) * .6
+              + Math.sin(ang * 2 + tempo * .4 + camada * 2.4) * .8;
+      const raio = r * (.86 - camada * .055) + d * forca * (1 - camada * .15);
+      g.lineTo(cx + Math.cos(ang) * raio, cy + Math.sin(ang) * raio);
+    }
+    g.closePath();
+    if (camada === 0) {
+      g.fillStyle = tinta(.05 + nivel * .1);
+      g.fill();
+    }
+    g.lineWidth = camada === 0 ? 2 : 1;
+    g.strokeStyle = tinta(.85 - camada * .2);
+    g.stroke();
+  }
+}
+requestAnimationFrame(desenhar);
+</script>
+</body>
+</html>

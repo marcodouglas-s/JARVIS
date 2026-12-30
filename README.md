@@ -2,7 +2,7 @@
 
 Assistente pessoal por voz, em português, para Windows. Fica em espera até ouvir "Jarvis", entende o pedido, age no computador e responde falando.
 
-**Versão atual:** 4.0 ([histórico de versões](CHANGELOG.md))
+**Versão atual:** 5.1 ([histórico de versões](CHANGELOG.md))
 
 ## O que ele faz
 
@@ -18,6 +18,8 @@ Assistente pessoal por voz, em português, para Windows. Fica em espera até ouv
 | "lembra que eu gosto de café sem açúcar" | Guarda na memória |
 | "o que você sabe sobre mim?" | Conta o que guardou |
 | "esquece que...", "esquece tudo" | Apaga da memória |
+| "cancela o timer" | Cancela todos os timers e lembretes |
+| "mostra o painel" | Abre o painel visual |
 | "bloqueia a tela" | Bloqueia o Windows |
 | Qualquer outra pergunta | A IA responde |
 | "desligar" | Encerra o Jarvis |
@@ -38,6 +40,10 @@ microfone -> ouvido.py -> main.py -> automacao.py -> voz.py
 | `cerebro.py` | Conversa com a IA e traduz pedidos em comandos |
 | `nuvem.py` | Acesso ao Groq |
 | `automacao.py` | Lista de ações permitidas no computador |
+| `painel.py`, `painel.html` | Painel visual no navegador, só neste PC |
+| `jarvis.pyw` | Liga o Jarvis sem terminal |
+| `instalar.py` | Cria os ícones no Windows |
+| `registro.py` | Guarda os erros em `jarvis_erros.txt` |
 | `memoria.py` | Guarda e apaga fatos |
 | `voz.py` | Gera a voz e aplica os efeitos |
 | `config.py` | Personalidade, regras e modelo local |
@@ -59,12 +65,16 @@ ollama pull llama3.2:3b
 
 Salve a chave do Groq como variável de ambiente do usuário, com o nome `GROQ_API_KEY`. **Nunca escreva a chave no código.**
 
-Teste a chave e ligue:
+Teste a chave e crie os ícones:
 
 ```powershell
 .\.venv312\Scripts\python.exe nuvem.py
-.\.venv312\Scripts\python.exe main.py
+.\.venv312\Scripts\python.exe instalar.py
 ```
+
+Depois, abra o Jarvis pelo ícone da Área de Trabalho ou com **Ctrl+Alt+J**. Para apagar os ícones, rode `instalar.py --remover`.
+
+Para ver as mensagens enquanto desenvolve, rode `main.py` no terminal.
 
 Para testar comandos digitando, sem microfone, rode `automacao.py`.
 
@@ -87,7 +97,6 @@ Para testar comandos digitando, sem microfone, rode `automacao.py`.
 
 ## Próximos passos
 
-- [ ] Painel visual que reage quando ele ouve, pensa e fala
 - [ ] Resumo do dia, com clima, agenda e notícias
 - [ ] Tocar música direto, sem parar na busca
 - [ ] Modo Ultron, com outra voz e personalidade
