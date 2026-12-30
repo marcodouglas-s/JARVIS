@@ -356,7 +356,7 @@ MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho",
          "agosto", "setembro", "outubro", "novembro", "dezembro"]
 
 EDUCACAO = re.compile(
-    r"^(?:(?:por favor|entao|agora|ei|oi|ola|voce|pode|poderia|consegue|"
+    r"^(?:(?:por favor|entao|agora|ei|hey|oi|ola|voce|pode|poderia|consegue|"
     r"da pra|da para|quero que voce|preciso que voce|eu quero que voce)\s+)+"
 )
 

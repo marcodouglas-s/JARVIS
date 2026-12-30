@@ -22,6 +22,7 @@ MAXIMO_PEDIDO = 20_000
 # mudo, erro, desligado
 _estado = {
     "estado": "iniciando",
+    "chamado": "Jarvis",     # o que dizer para ativar
     "aviso": "",             # explicação curta quando há um erro
     "voce": "",
     "jarvis": "",

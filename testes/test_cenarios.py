@@ -153,6 +153,28 @@ class Cenarios(unittest.TestCase):
         self.servidor.resposta = LONGA
         self.assertIn("tranquilo", self.perguntar("Jarvis, fala dos buracos negros."))
 
+    def test_05c_o_nome_interrompe_e_ja_ouve_o_pedido(self):
+        """Mesmo com "pare" desligado, para não reagir a outras pessoas."""
+        if not self.jarvis.escuta.por_detector():
+            self.skipTest("detector fora de uso")
+
+        config.ajustes["escuta"]["interromper"] = False
+        self.servidor.resposta = LONGA
+
+        try:
+            self.estado("espera")
+            self.dizer("Jarvis, fala dos buracos negros.")
+            self.estado("falando")
+            time.sleep(2.5)
+            self.ditos.clear()
+            self.dizer("Hey Jarvis, quanto é sete vezes oito?",
+                       "Rei, Jarvis, quanto é sete vezes oito?")
+            self.assertTrue(self.esperar(lambda: "56" in " ".join(self.ditos), 10),
+                            self.ditos)
+            self.assertNotIn("tranquilo", " ".join(self.ditos))
+        finally:
+            config.ajustes["escuta"]["interromper"] = True
+
     # 6 e 7: ruído e silêncio
 
     def test_06_ruido(self):

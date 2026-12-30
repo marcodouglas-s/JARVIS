@@ -51,6 +51,7 @@ OPCOES_OLLAMA = {"temperature": 0.6, "num_predict": 300, "num_ctx": 4096}
 
 conversa = memoria.Conversa()
 quem_respondeu = ""
+porque_no_pc = ""             # motivo de não ter usado a nuvem, para o painel
 
 
 def montar_mensagens(pergunta, na_nuvem):
@@ -170,7 +171,7 @@ def aquecer():
 # RESPOSTA
 
 def _gerar(pergunta, cancelado, so_local):
-    global quem_respondeu
+    global quem_respondeu, porque_no_pc
 
     if nuvem.disponivel() and not so_local:
         quem_respondeu = "Groq"
@@ -183,6 +184,9 @@ def _gerar(pergunta, cancelado, so_local):
 
         except nuvem.SemNuvem as motivo:
             print(f"[usando a IA do PC: {motivo}]")
+            porque_no_pc = str(motivo)
+    else:
+        porque_no_pc = "assunto de trabalho" if so_local else ""
 
     quem_respondeu = "IA do PC"
     yield from conversar_ollama(

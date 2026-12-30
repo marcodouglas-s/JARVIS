@@ -181,14 +181,21 @@ class Conversa:
     enviado, e a IA do PC não precisa reler tudo a cada pergunta.
     """
 
-    MAX_TROCAS = 8
-    MAX_LETRAS = 5000
+    MAX_TROCAS = 6
+    MAX_LETRAS = 2800
+    MAX_RESPOSTA = 450        # uma explicação longa é lembrada pelo começo
 
     def __init__(self):
         self._trocas = []
         self._trava = threading.Lock()
 
     def acrescentar(self, pergunta, resposta, so_local=False):
+        if len(resposta) > self.MAX_RESPOSTA:
+            inicio = resposta[:self.MAX_RESPOSTA]
+            resposta = inicio[:max(inicio.rfind(". "), 200) + 1] + " [...]"
+
+        pergunta = pergunta[:1200]
+
         with self._trava:
             self._trocas.append((pergunta, resposta, so_local))
             tamanho = sum(len(p) + len(r) for p, r, _ in self._trocas)

@@ -7,6 +7,7 @@ modo "local", nenhuma função daqui abre conexão.
 import http.client
 import json
 import os
+import re
 import ssl
 import threading
 import time
@@ -20,8 +21,8 @@ from config import VERSAO, ajustes
 
 URL = "https://api.groq.com/openai/v1"
 
-# Se o limite diário de um modelo acabar, tenta o próximo
-MODELOS_IA = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+# Cada modelo tem o seu próprio limite. Quando um está no fim, usa o próximo
+MODELOS_IA = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]
 MODELOS_VOZ = ["whisper-large-v3", "whisper-large-v3-turbo"]
 
 
@@ -60,6 +61,10 @@ _seguranca = ssl.create_default_context()
 _livres = []             # (conexão, momento em que ficou livre)
 _trava = threading.Lock()
 _esgotados = {}          # modelo -> momento em que o limite volta
+_apertados = {}          # modelo -> momento em que a folga por minuto volta
+
+FOLGA_MINIMA = 2500      # tokens que uma pergunta no meio da conversa pode gastar
+ESPERA_MAXIMA = 5        # vale mais esperar isto do que usar a IA do PC
 
 
 def _nova_conexao():
@@ -158,6 +163,42 @@ def _devolver(conexao, resposta):
         conexao.close()
 
 
+def _segundos(texto):
+    """Converte "7.66s", "2m59.5s" ou "850ms", como o Groq informa."""
+    total = 0.0
+
+    for numero, unidade in re.findall(r"([\d.]+)(ms|h|m|s)", texto or ""):
+        total += float(numero) * {"ms": 0.001, "s": 1, "m": 60, "h": 3600}[unidade]
+
+    return total
+
+
+def _conferir_folga(modelo, cabecalhos):
+    """Troca de modelo antes de o limite por minuto estourar, e não depois."""
+    try:
+        restam = int(cabecalhos.get("x-ratelimit-remaining-tokens", ""))
+    except ValueError:
+        return
+
+    if restam < FOLGA_MINIMA:
+        _apertados[modelo] = time.monotonic() + min(
+            60, _segundos(cabecalhos.get("x-ratelimit-reset-tokens"))
+        )
+
+
+def _quando_volta(modelos):
+    return min(_esgotados.get(m, 0) for m in modelos) - time.monotonic()
+
+
+def _descrever_espera(segundos):
+    if segundos < 90:
+        return "volta em instantes"
+    if segundos < 5400:
+        return f"volta em {round(segundos / 60)} min"
+
+    return f"volta em {round(segundos / 3600)} h"
+
+
 @contextmanager
 def _tentar(modelos, montar, caminho, timeout):
     if ajustes["modo"] != "nuvem":
@@ -166,42 +207,58 @@ def _tentar(modelos, montar, caminho, timeout):
     if not CHAVE:
         raise SemNuvem("chave do Groq não encontrada")
 
-    motivo = "limite de uso do Groq atingido"
+    motivo = ""
 
-    for modelo in modelos:
+    for rodada in range(2):
+        volta = _quando_volta(modelos)
 
-        if time.monotonic() < _esgotados.get(modelo, 0):
-            continue
+        if volta > ESPERA_MAXIMA or motivo:
+            break
 
-        corpo, tipo = montar(modelo)
-        conexao, resposta = _enviar(caminho, corpo, tipo, timeout)
+        if volta > 0:
+            time.sleep(volta)
 
-        try:
-            if resposta.status == 200:
-                yield resposta
-                return
+        # Primeiro os que têm folga no limite por minuto
+        for modelo in sorted(
+            modelos, key=lambda m: time.monotonic() < _apertados.get(m, 0)
+        ):
+            if time.monotonic() < _esgotados.get(modelo, 0):
+                continue
 
-            detalhe = resposta.read().decode("utf-8", "replace")[:200]
+            corpo, tipo = montar(modelo)
+            conexao, resposta = _enviar(caminho, corpo, tipo, timeout)
 
-        finally:
-            _devolver(conexao, resposta)
-
-        if resposta.status == 401:
-            raise SemNuvem("o Groq recusou a chave")
-
-        if resposta.status == 429:
-            # Não perde tempo com este modelo até o limite voltar
             try:
-                pausa = float(resposta.headers.get("retry-after", 20))
-            except ValueError:
-                pausa = 20
+                if resposta.status == 200:
+                    _conferir_folga(modelo, resposta.headers)
+                    yield resposta
+                    return
 
-            _esgotados[modelo] = time.monotonic() + pausa
-            motivo = "limite de uso do Groq atingido"
-        else:
-            motivo = f"erro {resposta.status} do Groq: {detalhe}"
+                detalhe = resposta.read().decode("utf-8", "replace")[:200]
 
-    raise SemNuvem(motivo)
+            finally:
+                _devolver(conexao, resposta)
+
+            if resposta.status == 401:
+                raise SemNuvem("o Groq recusou a chave")
+
+            if resposta.status == 429:
+                # Não perde tempo com este modelo até o limite voltar
+                try:
+                    pausa = float(resposta.headers.get("retry-after", 20))
+                except ValueError:
+                    pausa = 20
+
+                _esgotados[modelo] = time.monotonic() + pausa
+            else:
+                motivo = f"erro {resposta.status} do Groq: {detalhe}"
+
+    volta = _quando_volta(modelos)
+
+    raise SemNuvem(motivo or (
+        f"limite do Groq, {_descrever_espera(volta)}" if volta > 0
+        else "limite do Groq"
+    ))
 
 
 def conversar(mensagens, ferramentas):
@@ -214,8 +271,8 @@ def conversar(mensagens, ferramentas):
             **({"tools": ferramentas} if ferramentas else {}),
             "stream": True,
             "temperature": 0.4,
-            "max_completion_tokens": 1000,
-            "reasoning_effort": "low",
+            "max_completion_tokens": 700,
+            "reasoning_effort": "none" if modelo.startswith("qwen") else "low",
             "include_reasoning": False
         }).encode("utf-8"), "application/json"
 
@@ -261,8 +318,8 @@ def conversar(mensagens, ferramentas):
             yield ("acao", nome, {})
 
 
-def transcrever(wav):
-    """Recebe um WAV em bytes e devolve o texto."""
+def transcrever(som, nome="fala.wav", tipo_do_som="audio/wav"):
+    """Recebe o som em bytes e devolve o texto."""
 
     def montar(modelo):
         limite = uuid.uuid4().hex
@@ -274,14 +331,14 @@ def transcrever(wav):
             "prompt": "Jarvis, abre o YouTube."
         }
         corpo = b"".join(
-            f'--{limite}\r\nContent-Disposition: form-data; name="{nome}"'
+            f'--{limite}\r\nContent-Disposition: form-data; name="{campo}"'
             f"\r\n\r\n{valor}\r\n".encode("utf-8")
-            for nome, valor in campos.items()
+            for campo, valor in campos.items()
         )
         corpo += (
             f'--{limite}\r\nContent-Disposition: form-data; name="file"; '
-            f'filename="fala.wav"\r\nContent-Type: audio/wav\r\n\r\n'
-        ).encode("utf-8") + wav + f"\r\n--{limite}--\r\n".encode("utf-8")
+            f'filename="{nome}"\r\nContent-Type: {tipo_do_som}\r\n\r\n'
+        ).encode("utf-8") + som + f"\r\n--{limite}--\r\n".encode("utf-8")
 
         return corpo, f"multipart/form-data; boundary={limite}"
 

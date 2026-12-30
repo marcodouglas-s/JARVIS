@@ -229,6 +229,10 @@ class Jarvis:
             voz.cancelar(turno)
             self.conversando = True
 
+            if motivo == "chamado":
+                self.escuta.microfone.limpar()
+                return self.escuta.ouvir_pedido()
+
             if motivo == "pedido" and separar_chamado(texto)[1]:
                 agora = time.perf_counter()
                 return ouvido.Fala(texto, True, {"parou": agora, "texto": agora})
@@ -331,7 +335,7 @@ class Jarvis:
             return None
 
         medicao.tipo = "comando"
-        resposta = (frase("sim") if limpo in {"", "ei", "oi", "ola"}
+        resposta = (frase("sim") if limpo in {"", "ei", "hey", "rei", "oi", "ola"}
                     else self._especial(comando))
 
         if resposta is None:
@@ -371,7 +375,9 @@ class Jarvis:
 
         if medicao.tipo == "ia":
             painel.publicar(cerebro=(
-                cerebro.quem_respondeu if ajustes["modo"] == "nuvem" else "só neste PC"
+                "só neste PC" if ajustes["modo"] == "local"
+                else "Groq" if cerebro.quem_respondeu == "Groq"
+                else f"IA do PC ({cerebro.porque_no_pc})"
             ), timers=automacao.listar_timers())
 
         medicao.marcar("fim")
@@ -419,7 +425,8 @@ class Jarvis:
             fala = self.escuta.ouvir(ajustes["escuta"]["janela_conversa"])
         else:
             voz.descansar()
-            fala = self.escuta.ouvir()
+            fala = (self.escuta.aguardar_nome() if self.escuta.por_detector()
+                    else self.escuta.ouvir())
 
         if fala is None:
             if not voz.ocupada():
@@ -434,7 +441,7 @@ class Jarvis:
     def iniciar(self):
         print("=" * 45)
         print(f"        J.A.R.V.I.S. {config.VERSAO}")
-        print("   Diga \"Jarvis\" e o que você precisa")
+        print("   Diga \"Hey, Jarvis\" e o que você precisa")
         print("=" * 45)
 
         if painel.iniciar() == painel.JA_ABERTO:
@@ -444,6 +451,9 @@ class Jarvis:
 
         self._mostrar_cerebro()
         self._carregar()
+        painel.publicar(
+            chamado="Hey, Jarvis" if self.escuta.por_detector() else "Jarvis"
+        )
         voz.falar(frase("pronto"))
         voz.preparar(frases_comuns())
 

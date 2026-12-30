@@ -191,8 +191,8 @@ function aplicar(novo) {
   dados = { ...dados, ...novo };
   const [nome, cor] = MODOS[dados.estado] || MODOS.espera;
 
-  if ("estado" in novo) {
-    $("estado").textContent = nome;
+  if ("estado" in novo || "chamado" in novo) {
+    $("estado").textContent = dados.estado === "espera" ? `Diga “${dados.chamado || "Jarvis"}”` : nome;
     document.documentElement.style.setProperty("--cor", `rgb(${cor})`);
     document.body.classList.toggle("falando", dados.estado === "falando");
   }

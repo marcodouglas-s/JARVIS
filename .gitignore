@@ -26,3 +26,6 @@ __pycache__/
 # Cópias de segurança
 backup*/
 *.zip
+
+# Detector do nome: pequeno, vai junto
+!modelos/*.onnx

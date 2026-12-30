@@ -11,7 +11,7 @@ import threading
 
 from pathlib import Path
 
-VERSAO = "6.0"
+VERSAO = "7.0"
 
 PASTA = Path(__file__).resolve().parent
 ARQUIVO_AJUSTES = PASTA / "ajustes.json"
@@ -83,6 +83,9 @@ PADRAO = {
 
     "escuta": {
         "microfone": None,       # None = o microfone padrão do Windows
+        # "ei jarvis": detector próprio, imediato e que ignora outras conversas.
+        # "jarvis": aceita só o nome, mas transcreve tudo e é mais lento
+        "ativacao": "ei jarvis",
         "limite_volume": 0.004,  # som abaixo disso é tratado como silêncio
         "fim_da_fala": 0.5,      # pausa que encerra a fala, em segundos
         "antecipar": True,       # transcreve já na pausa, antes de confirmar

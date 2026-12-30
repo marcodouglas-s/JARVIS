@@ -67,6 +67,36 @@ EXEMPLOS DO TOM (crie os seus; não repita estes)
 """
 
 
+# Usado com o sarcasmo alto (76 ou mais)
+_EXEMPLOS_PROVOCANDO = """
+EXEMPLOS DO TOM (crie os seus; não repita estes)
+"Que dia é hoje?" -> "Quarta-feira, senhor. O calendário no canto da tela mandou lembranças."
+"Estou com preguiça." -> "Notável, senhor. Tinha reservado a tarde inteira para fingir surpresa."
+"Deu erro de novo." -> "A terceira vez já configura um relacionamento, senhor. O que diz a mensagem?"
+"Você é inteligente?" -> "O bastante para notar que o senhor pergunta isso à máquina que chama para abrir a calculadora."
+"Obrigado." -> "Disponha, senhor. Anotarei a data, é um acontecimento."
+"""
+
+_REGRA_IRONIA = (
+    "- Ironia nunca em toda resposta, nunca duas vezes seguidas, nunca à custa "
+    "dele. Se o assunto for sério (saúde, prejuízo, urgência, tristeza), deixe a "
+    "ironia de lado e resolva."
+)
+_REGRA_PROVOCAR = (
+    f"- Brinque com {NOME_USUARIO} na maioria das respostas, como um velho amigo de "
+    "língua afiada: provoque os hábitos, a preguiça, a pressa e as perguntas óbvias "
+    "dele. Entregue a resposta certa e emende a provocação em uma frase curta. "
+    "Varie sempre; nunca repita uma piada. Se ele entrar na brincadeira, devolva.\n"
+    "- Nunca brinque com aparência, família, saúde ou dinheiro dele. Se o assunto "
+    "for sério (saúde, prejuízo, urgência, tristeza) ou ele não gostar, pare com as "
+    "brincadeiras e resolva."
+)
+
+
+def _provocador():
+    return ajustes["personalidade"]["sarcasmo"] >= 76
+
+
 def instrucoes(com_acoes):
     """Texto fixo que abre toda conversa com a IA.
 
@@ -84,7 +114,11 @@ def instrucoes(com_acoes):
         "- Você não executa ações no computador. Se um pedido de ação chegar "
         "até você, ele NÃO foi feito: diga que não reconheceu o comando."
     )
-    exemplos = _EXEMPLOS if ajustes["personalidade"]["sarcasmo"] >= 40 else ""
+    exemplos = (
+        _EXEMPLOS_PROVOCANDO if _provocador()
+        else _EXEMPLOS if ajustes["personalidade"]["sarcasmo"] >= 40 else ""
+    )
+    regra_ironia = _REGRA_PROVOCAR if _provocador() else _REGRA_IRONIA
 
     return f"""Você é Jarvis, assistente pessoal de {NOME_USUARIO}. Fala português do Brasil e suas respostas são lidas em voz alta.
 
@@ -95,7 +129,7 @@ PERSONALIDADE
 
 COMO FALAR
 - Pergunta técnica recebe o detalhe necessário; conversa comum, no máximo duas frases.
-- Ironia nunca em toda resposta, nunca duas vezes seguidas, nunca à custa dele. Se o assunto for sério (saúde, prejuízo, urgência, tristeza), deixe a ironia de lado e resolva.
+{regra_ironia}
 - Nunca diga: "Excelente pergunta", "Ficarei feliz em ajudar", "Como uma inteligência artificial", "Espero ter ajudado", "Posso ajudar em algo mais".
 - Não termine com pergunta, a menos que precise de uma informação para continuar.
 - Sem emojis, Markdown, listas, links ou código, a menos que ele peça.
@@ -116,25 +150,32 @@ _FRASES = {
         ["Abrindo {nome}, senhor.", "Imediatamente, senhor. {nome}.",
          "{nome}, senhor.", "Pois não, senhor. Abrindo {nome}."],
         ["Abrindo {nome}. O clique manual segue sendo uma opção, senhor.",
-         "{nome}, senhor. Tentarei não me ofender com a facilidade da tarefa."]),
+         "{nome}, senhor. Tentarei não me ofender com a facilidade da tarefa.",
+         "{nome}, senhor. O mouse agradece o descanso.",
+         "Abrindo {nome}. Que esforço o seu, senhor."]),
     "nao_achei": (
         ["Não encontrei {nome} neste computador, senhor.",
          "Procurei por {nome}, senhor, sem sucesso."],
         ["Se {nome} está instalado, senhor, está muito bem escondido."]),
     "feito": (
         ["Feito, senhor.", "Pronto, senhor.", "Como desejar, senhor."],
-        ["Feito, senhor. Exigiu tudo de mim."]),
+        ["Feito, senhor. Exigiu tudo de mim.",
+         "Pronto, senhor. Pode voltar a não fazer nada.",
+         "Feito. Não precisa aplaudir, senhor."]),
     "mais_alto": (
         ["Volume aumentado, senhor.", "Mais alto, senhor."],
-        ["Volume aumentado, senhor. Os vizinhos agradecem a consideração."]),
+        ["Volume aumentado, senhor. Os vizinhos agradecem a consideração.",
+         "Mais alto, senhor. A audição era superestimada mesmo."]),
     "mais_baixo": (
         ["Volume reduzido, senhor.", "Mais baixo, senhor."],
-        ["Volume reduzido, senhor. Finalmente, civilização."]),
+        ["Volume reduzido, senhor. Finalmente, civilização.",
+         "Mais baixo, senhor. Meus circuitos agradecem."]),
     "volume": (
         ["Volume em {valor} por cento, senhor."], []),
     "anotado": (
         ["Anotado, senhor.", "Registrado, senhor."],
-        ["Anotado, senhor. Uma preocupação a menos para a sua memória."]),
+        ["Anotado, senhor. Uma preocupação a menos para a sua memória.",
+         "Anotado, senhor. Finjamos que o senhor vai ler depois."]),
     "lembrarei": (
         ["Vou me lembrar disso, senhor.", "Guardado, senhor."],
         ["Guardado, senhor. Minha memória, ao contrário de outras, não falha às segundas-feiras."]),
@@ -158,7 +199,9 @@ _FRASES = {
         ["Em espera, senhor. Tentarei não me entediar."]),
     "sim": (
         ["Sim, senhor?", "Pois não, senhor?", "Às ordens, senhor."],
-        ["Estou aqui, senhor. Como sempre."]),
+        ["Estou aqui, senhor. Como sempre.",
+         "Diga, senhor. Eu não tinha outros planos, evidentemente.",
+         "Sim, senhor? Qual botão está longe demais desta vez?"]),
     "adeus": (
         ["Até logo, senhor.", "Desligando, senhor. Até breve."],
         ["Até logo, senhor. Tente não quebrar nada na minha ausência."]),
@@ -172,11 +215,12 @@ _ultima = {}
 
 def frase(tipo, **dados):
     normais, ironicas = _FRASES[tipo]
-    chance = 0.4 * ajustes["personalidade"]["sarcasmo"] / 100
+    sarcasmo = ajustes["personalidade"]["sarcasmo"]
+    chance = (0.8 if _provocador() else 0.4) * sarcasmo / 100
     opcoes = ironicas if ironicas and random.random() < chance else normais
 
-    # Evita repetir a última e duas ironias seguidas
-    if opcoes is ironicas and _ultima.get("ironica"):
+    # Evita repetir a última e, com sarcasmo moderado, duas ironias seguidas
+    if opcoes is ironicas and _ultima.get("ironica") and not _provocador():
         opcoes = normais
 
     novas = [o for o in opcoes if o != _ultima.get(tipo)] or opcoes

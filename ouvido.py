@@ -20,6 +20,8 @@ from scipy.io import wavfile
 import nuvem
 import voz
 
+from detector import CERTEZA, DUVIDA, Detector
+
 from audio import DURACAO_BLOCO, Microfone, SemMicrofone, procurar_de_novo
 from config import MODELO_OUVIDO, ajustes
 from eco import Cancelador
@@ -29,6 +31,9 @@ JANELA_VOZ = 1.2              # trecho analisado para saber se há voz, em segun
 PAUSA_ANTECIPAR = 0.3         # pausa em que a transcrição começa
 PAUSA_LONGA = 1.2             # tolerância quando a frase parece incompleta
 MAXIMO_FALA = 30
+ESPERA_PEDIDO = 5             # depois do "Hey, Jarvis", quanto esperar pelo pedido
+PERTO_DO_PICO = 0.22          # abaixo disto do volume da pessoa, é o fundo falando
+FALA_CURTA = 6                # só antecipa a transcrição até este tamanho
 PRIMEIRA_BUSCA = 0.75         # procura o "Jarvis" depois deste tempo de fala
 OUTRAS_BUSCAS = 2.5           # e de tanto em tanto, se a fala continuar
 
@@ -110,16 +115,46 @@ def transcrever_no_pc(audio, beam_size=1, dica=DICA_CHAMADO,
         return " ".join(s.text.strip() for s in segmentos).strip()
 
 
+def empacotar(audio):
+    """(bytes, nome, tipo) para enviar. Falas longas vão comprimidas.
+
+    Em Opus, 15 segundos ocupam uns 50 KB em vez de 480 KB. Usa o PyAV, que
+    já vem com o faster-whisper.
+    """
+    inteiros = (np.clip(audio, -1, 1) * 32767).astype(np.int16)
+    arquivo = io.BytesIO()
+
+    if len(audio) > 4 * 16000:
+        try:
+            import av
+
+            with av.open(arquivo, "w", format="ogg") as saida:
+                trilha = saida.add_stream("libopus", rate=16000, layout="mono")
+                trilha.bit_rate = 32000
+                quadro = av.AudioFrame.from_ndarray(
+                    inteiros[np.newaxis, :], format="s16", layout="mono"
+                )
+                quadro.sample_rate = 16000
+
+                for pacote in [*trilha.encode(quadro), *trilha.encode(None)]:
+                    saida.mux(pacote)
+
+            return arquivo.getvalue(), "fala.ogg", "audio/ogg"
+
+        except Exception as erro:
+            print(f"[enviando sem comprimir: {erro}]")
+            arquivo = io.BytesIO()
+
+    wavfile.write(arquivo, 16000, inteiros)
+
+    return arquivo.getvalue(), "fala.wav", "audio/wav"
+
+
 def transcrever(audio):
     """A melhor transcrição disponível: Groq, se autorizado; senão, o PC."""
     if nuvem.disponivel():
-        arquivo = io.BytesIO()
-        wavfile.write(
-            arquivo, 16000, (np.clip(audio, -1, 1) * 32767).astype(np.int16)
-        )
-
         try:
-            texto = nuvem.transcrever(arquivo.getvalue())
+            texto = nuvem.transcrever(*empacotar(audio))
 
             if texto:
                 return texto
@@ -160,6 +195,9 @@ class Escuta:
         self._razoes = deque(maxlen=200)      # eco que sobrou / som tocado
         self._rigor = 2.0
         self._blocos = 0
+        self._detector = None
+        self._fundo = deque(maxlen=int(15 / DURACAO_BLOCO))   # volume do ambiente
+        self._volume_da_pessoa = 0.0          # de quem costuma chamar o Jarvis
 
     # Microfone
 
@@ -195,6 +233,141 @@ class Escuta:
         return (sum(fim - inicio for inicio, fim in trechos),
                 len(audio) / 16000 - trechos[-1][1])
 
+    # Quem está perto e quem está ao fundo
+
+    def _volume_do_fundo(self):
+        if len(self._fundo) < 20:
+            return 0.0
+
+        return float(np.percentile(self._fundo, 75))
+
+    def _limite_para_comecar(self, minimo, em_conversa):
+        """Volume que uma fala precisa ter para não ser conversa ao fundo."""
+        limite = max(minimo, 1.8 * self._volume_do_fundo())
+
+        if self._volume_da_pessoa:
+            # Nunca exige mais do que metade do volume normal da pessoa
+            limite = min(limite, max(minimo, 0.5 * self._volume_da_pessoa))
+
+            if em_conversa:
+                limite = max(limite, 0.35 * self._volume_da_pessoa)
+
+        return limite
+
+    def _limite_para_continuar(self, pico, minimo):
+        """Abaixo deste volume, quem está falando já não é a pessoa."""
+        limite = max(PERTO_DO_PICO * pico, 1.3 * self._volume_do_fundo())
+
+        return max(minimo, min(limite, 0.5 * pico))
+
+    # Ativação por "Hey, Jarvis"
+
+    def por_detector(self):
+        """O detector está em uso? Se os modelos faltarem, volta ao jeito antigo."""
+        if ajustes["escuta"]["ativacao"] != "ei jarvis":
+            return False
+
+        if self._detector is None:
+            try:
+                self._detector = Detector()
+            except Exception as erro:
+                print(f"[sem o detector, usando a transcrição: {erro}]")
+                self._detector = False
+
+        return bool(self._detector)
+
+    def aguardar_nome(self):
+        """Espera o "Hey, Jarvis" e ouve o pedido. Não transcreve mais ninguém."""
+        self._detector.zerar()
+        blocos = deque(maxlen=int(6.0 / DURACAO_BLOCO))
+        volumes = deque(maxlen=blocos.maxlen)
+        lidos = duvida_em = comecou_em = conferido_em = 0
+        marcadas = []                # quando conferir, depois de uma dúvida
+        conferencia = None
+        minimo = ajustes["escuta"]["limite_volume"]
+
+        def procurar(parte):
+            return self.foi_chamado(transcrever_no_pc(np.concatenate(parte)))
+
+        while True:
+            if self.deve_parar():
+                return None
+
+            bloco, volume, momento = self._proximo()
+            blocos.append(bloco)
+            volumes.append(volume)
+            self._fundo.append(volume)
+            lidos += 1
+            certeza = self._detector.ouvir(bloco)
+
+            if certeza >= CERTEZA:
+                return self.ouvir_pedido(list(blocos)[-40:], list(volumes)[-40:], 0)
+
+            # Alguém perto do microfone começou a falar? Quem está ao fundo
+            # não passa deste volume
+            perto = sum(v > self._limite_para_comecar(minimo, False)
+                        for v in list(volumes)[-6:]) >= 4
+
+            if not perto:
+                comecou_em = 0
+            elif not comecou_em:
+                comecou_em = lidos
+
+            # Na dúvida, transcreve só esse trecho, aqui no PC. Confere duas
+            # vezes, porque a dúvida pode surgir antes de o nome terminar
+            duvida = certeza >= DUVIDA or comecou_em and lidos - comecou_em == 10
+
+            if duvida and not marcadas and lidos - conferido_em > 30:
+                conferido_em = lidos
+                marcadas = [lidos + 6, lidos + 14]
+
+            if marcadas and lidos >= marcadas[0] and conferencia is None:
+                marcadas.pop(0)
+                duvida_em = lidos
+                conferencia = em_paralelo(procurar, list(blocos)[-36:])
+
+            if conferencia and conferencia.done():
+                if conferencia.result():
+                    depois = lidos - duvida_em
+                    quantos = min(len(blocos), depois + 40)
+                    return self.ouvir_pedido(
+                        list(blocos)[-quantos:], list(volumes)[-quantos:], depois)
+
+                conferencia = None
+
+    def ouvir_pedido(self, blocos=None, volumes=None, depois=0):
+        """A pessoa já chamou: grava o que ela pedir.
+
+        `depois`: quantos blocos do fim já vieram depois do nome.
+        """
+        self.ao_mudar("ouvindo")
+        nuvem.aquecer()
+        voz.abrir_saida()
+
+        # Só o nome ainda não é um pedido: precisa haver voz depois dele
+        inicio = time.perf_counter()
+        blocos, volumes = blocos or [], volumes or []
+        no_nome = len(blocos) - depois
+        momento = inicio
+        pico = float(np.percentile(volumes[-24:], 90)) if volumes else 0.0
+        minimo = ajustes["escuta"]["limite_volume"]
+        limite = max(minimo, 0.3 * max(pico, self._volume_da_pessoa))
+
+        while sum(v > limite for v in volumes[no_nome:]) < 4:
+            if self.deve_parar(gravando=True):
+                return None
+
+            if time.perf_counter() - inicio > ESPERA_PEDIDO:
+                return None
+
+            bloco, volume, momento = self._proximo()
+            blocos.append(bloco)
+            volumes.append(volume)
+
+        return self._gravar(blocos[-90:], volumes[-90:], momento, True, minimo,
+                            ajustes["escuta"]["fim_da_fala"],
+                            ajustes["escuta"]["antecipar"], pico)
+
     # Conversa e espera
 
     def ouvir(self, espera=None):
@@ -225,12 +398,20 @@ class Escuta:
                 volumes.append(volume)
                 self._blocos += 1
 
-                if em_conversa and time.perf_counter() - inicio > espera:
-                    # Não vai embora se a pessoa acabou de começar
-                    if max(list(volumes)[-6:]) <= minimo:
-                        return None
+                recentes = list(volumes)[-6:]
+                limite = self._limite_para_comecar(minimo, em_conversa)
+                perto = sum(v > limite for v in recentes) >= 3
 
-                if self._blocos % 2 or max(list(volumes)[-4:]) <= minimo:
+                # O que passou sem ninguém chamar é o som do ambiente
+                if len(volumes) == por_janela and not perto:
+                    self._fundo.append(volume)
+
+                acabou = em_conversa and time.perf_counter() - inicio > espera
+
+                if acabou and not perto:
+                    return None
+
+                if self._blocos % 2 or not perto:
                     continue
 
                 falado, parou_ha = self._voz_na_janela(janela)
@@ -238,11 +419,11 @@ class Escuta:
                 if falado >= 0.15 and parou_ha < 0.25:
                     break
 
-                if em_conversa and time.perf_counter() - inicio > espera:
+                if acabou:
                     return None
 
             # 2. Gravar até a pessoa terminar
-            fala = self._gravar(list(janela), momento, em_conversa, minimo,
+            fala = self._gravar(list(janela), list(volumes), momento, em_conversa, minimo,
                                 fim_da_fala, antecipar)
 
             if fala is None or fala.chamou or em_conversa:
@@ -255,7 +436,8 @@ class Escuta:
             janela.clear()
             volumes.clear()
 
-    def _gravar(self, blocos, momento, em_conversa, minimo, fim_da_fala, antecipar):
+    def _gravar(self, blocos, volumes, momento, em_conversa, minimo, fim_da_fala,
+                antecipar, pico=0.0):
         por_janela = int(JANELA_VOZ / DURACAO_BLOCO)
         comecou = momento - len(blocos) * DURACAO_BLOCO
         chamado = em_conversa
@@ -265,6 +447,7 @@ class Escuta:
         antecipada = None           # transcrição em andamento
         parou = momento
         percebeu = momento
+        tentativas = 0              # transcrições antecipadas nesta fala
         pausa = 0.0
         ultimo_som = momento
 
@@ -281,9 +464,26 @@ class Escuta:
 
             bloco, volume, momento = self._proximo()
             blocos.append(bloco)
+            volumes.append(volume)
 
-            if volume > minimo:
+            # O maior volume desta fala, mesmo depois que a pessoa para
+            pico = max(pico, float(np.percentile(volumes[-40:], 85)))
+
+            if volume > self._limite_para_continuar(pico, minimo):
                 ultimo_som = momento
+
+            if not chamado and len(volumes) > 16:
+                # Alguém bem mais perto começou a falar por cima do fundo:
+                # a gravação recomeça com essa pessoa
+                antes = float(np.percentile(volumes[:-6], 90))
+
+                if sum(v > 2.2 * antes for v in volumes[-6:]) >= 4:
+                    del blocos[:-10], volumes[:-10]
+                    busca = None
+                    pico = 0.0
+                    ultimo_som = momento
+                    comecou = momento - len(blocos) * DURACAO_BLOCO
+                    proxima_busca = len(blocos) + int(PRIMEIRA_BUSCA / DURACAO_BLOCO)
 
             # Já sabemos se chamaram?
             if busca and busca.done() and not chamado:
@@ -293,7 +493,7 @@ class Escuta:
                     nuvem.aquecer()
                     voz.abrir_saida()
                     # Descarta a conversa de antes do chamado
-                    del blocos[:inicio_busca]
+                    del blocos[:inicio_busca], volumes[:inicio_busca]
                 busca = None
 
             if not chamado and not busca and len(blocos) >= proxima_busca:
@@ -312,7 +512,9 @@ class Escuta:
                 # Silêncio total: não precisa nem consultar o detector de voz
                 pausa = max(pausa + 2 * DURACAO_BLOCO, momento - ultimo_som)
 
-            cheio = len(blocos) * DURACAO_BLOCO >= MAXIMO_FALA
+            # Com barulho em volta, não fica preso esperando um silêncio que não vem
+            maximo = 15 if self._volume_do_fundo() > minimo else MAXIMO_FALA
+            cheio = len(blocos) * DURACAO_BLOCO >= maximo
 
             if pausa < PAUSA_ANTECIPAR and not cheio:
                 antecipada = None            # voltou a falar
@@ -321,7 +523,13 @@ class Escuta:
             if antecipada is None:
                 pronto = pausa >= fim_da_fala or cheio
 
-                if chamado and (antecipar or pronto):
+                # Quem fala muito faz várias pausas. Antecipar em todas gastaria
+                # o limite do Groq à toa, então só tenta uma vez, em falas curtas
+                curta = (tentativas == 0
+                         and len(blocos) * DURACAO_BLOCO <= FALA_CURTA)
+
+                if chamado and (pronto or antecipar and curta):
+                    tentativas += 1
                     parou = momento - pausa
                     percebeu = time.perf_counter()
                     self.ao_mudar("interpretando")
@@ -361,6 +569,10 @@ class Escuta:
 
             if pronto or self.comando_fechado(texto):
                 agora = time.perf_counter()
+                self._volume_da_pessoa = (
+                    0.7 * self._volume_da_pessoa + 0.3 * pico
+                    if self._volume_da_pessoa else pico
+                )
 
                 return Fala(texto, chamado, {
                     "comecou": comecou, "parou": parou,
@@ -374,19 +586,34 @@ class Escuta:
 
         Devolve None quando acaba, ("parar", texto) ou ("pedido", texto).
         """
-        minimo = max(ajustes["escuta"]["limite_volume"], 0.006)
+        minimo = max(ajustes["escuta"]["limite_volume"], 0.006,
+                     0.3 * self._volume_da_pessoa, 1.5 * self._volume_do_fundo())
         ultimos = deque(maxlen=int(0.4 / DURACAO_BLOCO))
         altos = deque(maxlen=5)
+        por_nome = self.por_detector()
+
+        if por_nome:
+            self._detector.zerar()
 
         while ativo():
             if self.deve_parar(gravando=True):
                 return None
 
-            if not ajustes["escuta"]["interromper"]:
+            interromper = ajustes["escuta"]["interromper"]
+
+            if not interromper and not por_nome:
                 self.microfone.ler()
                 continue
 
             bloco, volume = self._ler_sem_eco()
+
+            # "Hey, Jarvis" cala na hora, mesmo com outras pessoas conversando
+            if por_nome and self._detector.ouvir(bloco) >= CERTEZA:
+                return "chamado", "Hey, Jarvis"
+
+            if not interromper:
+                continue
+
             ultimos.append(bloco)
             eco = voz.eco()
 
@@ -459,21 +686,25 @@ class Escuta:
         falando = voz.falando()
         voz.pausar()
         por_janela = int(JANELA_VOZ / DURACAO_BLOCO)
-        limpos = 0
+        volumes = [float(np.sqrt(np.mean(b ** 2))) for b in blocos]
+        limpos = baixos = 0
 
         while limpos < int(4 / DURACAO_BLOCO):
             if self.deve_parar(gravando=True):
                 return None
 
-            blocos.append(self._ler_sem_eco()[0])
+            bloco, volume = self._ler_sem_eco()
+            blocos.append(bloco)
+            volumes.append(volume)
             limpos += 1
+            baixos = baixos + 1 if volume < 0.3 * max(volumes) else 0
 
             if limpos % 2 or limpos * DURACAO_BLOCO < 0.5:
                 continue
 
             _, parou_ha = self._voz_na_janela(blocos[-por_janela:])
 
-            if parou_ha >= 0.3:
+            if parou_ha >= 0.3 or baixos * DURACAO_BLOCO >= 0.35:
                 break
 
         audio = np.concatenate(blocos)
