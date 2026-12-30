@@ -6,11 +6,12 @@ import time
 
 import cerebro
 import nuvem
+import ouvido
 import painel
+import voz
 
 from automacao import configurar_aviso, executar, listar_timers, normalizar
 from cerebro import pensar
-from ouvido import configurar_ao_medir, melhorar, ouvir
 from registro import registrar_erro
 from voz import configurar_ao_falar, enfileirar, esperar, falar
 
@@ -29,11 +30,19 @@ DESPEDIDAS = {
 
 aviso_tocou = threading.Event()
 frases = itertools.count(1)
+cronometro = {}   # momentos da resposta atual
 
 
 def ao_falar(texto, onda):
     """Cada frase aparece no painel no momento em que é falada."""
     onda["id"] = next(frases)
+
+    if "parou" in cronometro and "falou" not in cronometro:
+        cronometro["falou"] = time.perf_counter()
+        painel.publicar(
+            tempo=round(cronometro["falou"] - cronometro["parou"], 1)
+        )
+
     painel.publicar(estado="falando", jarvis=texto, onda=onda)
 
 
@@ -68,6 +77,18 @@ def separar_chamado(texto):
     return False, texto
 
 
+def mostrar_tempo():
+    if "falou" in cronometro:
+        parou, entendeu, falou = (
+            cronometro[m] for m in ("parou", "entendeu", "falou")
+        )
+        print(f"[respondeu em {falou - parou:.1f}s: "
+              f"ouvir {entendeu - parou:.1f}s, "
+              f"pensar e falar {falou - entendeu:.1f}s]")
+
+    cronometro.clear()
+
+
 def responder(comando):
 
     if re.fullmatch(r"(?:abr[ae]|abrir|mostr[ae]|mostrar) (?:o |seu )?painel",
@@ -94,7 +115,7 @@ def responder(comando):
 def iniciar():
 
     print("=" * 45)
-    print("        J.A.R.V.I.S. 5.1")
+    print("        J.A.R.V.I.S. 5.2")
     print("   Diga \"Jarvis\" e o que você precisa")
     print("=" * 45)
 
@@ -112,8 +133,16 @@ def iniciar():
 
     configurar_aviso(avisar)
     configurar_ao_falar(ao_falar)
-    configurar_ao_medir(lambda volume: painel.publicar(nivel=round(volume, 4)))
+    ouvido.configurar(
+        ao_medir=lambda volume: painel.publicar(nivel=round(volume, 4)),
+        ao_mudar=lambda estado: painel.publicar(estado=estado, nivel=0)
+    )
+
+    ouvido.preparar()
+    nuvem.aquecer()
     falar("Sistemas prontos. É só me chamar, senhor.")
+    voz.preparar("Sim, senhor?", "Feito, senhor.", "Volume aumentado, senhor.",
+                 "Volume reduzido, senhor.", "Anotado, senhor.")
 
     erros_seguidos = 0
     conversando = False
@@ -124,16 +153,19 @@ def iniciar():
         try:
 
             esperar()
+            mostrar_tempo()
             aviso_tocou.clear()
             painel.publicar(estado="ouvindo" if conversando else "espera", nivel=0)
 
             if conversando:
-                texto = ouvir(espera=JANELA_CONVERSA)
+                texto = ouvido.ouvir(espera=JANELA_CONVERSA)
+                chamado = separar_chamado(texto)[0]
             else:
-                texto = ouvir(espera=ESPERA_CHAMADO, silencioso=True)
+                texto, chamado = ouvido.aguardar_chamado(
+                    ESPERA_CHAMADO, lambda fala: separar_chamado(fala)[0]
+                )
 
             erros_seguidos = 0
-            chamado, comando = separar_chamado(texto)
 
             # O microfone pode ter captado o próprio Jarvis avisando
             if aviso_tocou.is_set() and not chamado:
@@ -150,14 +182,13 @@ def iniciar():
                 conversando = False
                 continue
 
-            painel.publicar(estado="pensando", jarvis="", voce=texto)
-
-            # Daqui para frente é com você: usa o ouvido mais preciso
-            texto = melhorar(texto)
+            cronometro.update(
+                parou=ouvido.parou_de_falar, entendeu=time.perf_counter()
+            )
             comando = separar_chamado(texto)[1]
 
             print(f"\nVocê: {texto}")
-            painel.publicar(voce=texto)
+            painel.publicar(estado="pensando", jarvis="", voce=texto)
             conversando = True
 
             if normalizar(comando) in {"", "ei", "oi", "ola"}:

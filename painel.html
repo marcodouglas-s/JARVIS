@@ -115,7 +115,9 @@ function aplicar(novo) {
   document.documentElement.style.setProperty("--cor", `rgb(${cor})`);
   $("voce").textContent = novo.voce || "";
   $("jarvis").textContent = novo.jarvis || "";
-  $("cerebro").textContent = novo.cerebro ? "Cérebro: " + novo.cerebro : "";
+  const tempo = novo.tempo == null ? "" :
+    ", respondeu em " + novo.tempo.toLocaleString("pt-BR", { minimumFractionDigits: 1 }) + " s";
+  $("cerebro").textContent = novo.cerebro ? "Cérebro: " + novo.cerebro + tempo : "";
 }
 
 const fonte = new EventSource("/eventos");

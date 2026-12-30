@@ -1,12 +1,15 @@
 import io
+import time
 
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from math import gcd
 
 import numpy as np
 import sounddevice as sd
 
 from faster_whisper import WhisperModel
+from faster_whisper.vad import get_speech_timestamps
 from scipy.io import wavfile
 from scipy.signal import resample_poly
 
@@ -15,15 +18,15 @@ import nuvem
 
 # CONFIGURAÇÕES
 MICROFONE = None
-MODELO = "base"          # "small" entende melhor, mas é mais lento
-BEAM_SIZE = 3            # 1 = mais rápido, 3 = costuma errar menos
+MODELO = "base"          # usado para notar o "Jarvis" e quando falta internet
 
 LIMITE_SILENCIO = 0.008  # volume acima disso conta como som
 TEMPO_INICIO = 0.2       # som contínuo necessário para começar (ignora cliques)
-TEMPO_SILENCIO = 0.8     # pausa que encerra a fala
+TEMPO_SILENCIO = 0.6     # pausa que encerra a fala (suba se ele te cortar)
 TEMPO_ANTES = 0.5        # áudio guardado de antes da fala começar
 TEMPO_MAXIMO = 30        # duração máxima da fala
 TEMPO_ESPERA = 8         # quanto esperar até alguém falar
+TEMPO_CHAMADO = 1.0      # procura o "Jarvis" depois deste tempo de fala
 
 DIAGNOSTICO = True       # mostra duração e volume de cada gravação
 
@@ -44,19 +47,79 @@ modelo = WhisperModel(
 
 print("Reconhecimento de voz carregado!")
 
+_segundo_plano = ThreadPoolExecutor(max_workers=1)
 
+parou_de_falar = 0.0     # momento em que a última fala terminou
+
+
+# Quem acompanha a escuta (o painel)
 def _ao_medir(volume):
     pass
 
 
-def configurar_ao_medir(funcao):
-    """Define quem recebe o volume do microfone, 10 vezes por segundo."""
-    global _ao_medir
-    _ao_medir = funcao
+def _ao_mudar(estado):
+    pass
 
 
-def gravar(espera_maxima):
-    """Grava uma fala. Retorna (audio, taxa), ou (None, taxa) se ninguém falou."""
+def configurar(ao_medir, ao_mudar):
+    """ao_medir recebe o volume; ao_mudar recebe "ouvindo" ou "pensando"."""
+    global _ao_medir, _ao_mudar
+    _ao_medir = ao_medir
+    _ao_mudar = ao_mudar
+
+
+def para_16k(audio, taxa):
+    divisor = gcd(taxa, 16000)
+
+    return resample_poly(
+        audio, 16000 // divisor, taxa // divisor
+    ).astype(np.float32)
+
+
+def transcrever_no_pc(audio, beam_size=1):
+    segmentos, _ = modelo.transcribe(
+        audio,
+        language="pt",
+        beam_size=beam_size,
+        temperature=0,
+        vad_filter=True,
+        without_timestamps=True,
+        initial_prompt="Conversa com o assistente Jarvis.",
+        condition_on_previous_text=False
+    )
+
+    return " ".join(segmento.text.strip() for segmento in segmentos).strip()
+
+
+def transcrever(audio, reserva=None):
+    """Usa o Groq. Se ele falhar, usa a reserva ou transcreve no PC."""
+    arquivo = io.BytesIO()
+    wavfile.write(
+        arquivo, 16000, (np.clip(audio, -1, 1) * 32767).astype(np.int16)
+    )
+
+    try:
+        texto = nuvem.transcrever(arquivo.getvalue())
+
+        if texto:
+            return texto
+
+    except Exception as erro:
+        print(f"[usando a transcrição do PC: {erro}]")
+
+    return reserva or transcrever_no_pc(audio, beam_size=3)
+
+
+def gravar(espera_maxima, ao_comecar=None, conferir=None):
+    """Grava uma fala.
+
+    ao_comecar: chamado quando alguém começa a falar.
+    conferir: roda em segundo plano com o começo da fala, enquanto a
+    pessoa ainda está falando.
+
+    Retorna (áudio em 16 kHz ou None, conferência em andamento ou None).
+    """
+    global parou_de_falar
 
     dispositivo = sd.query_devices(MICROFONE, "input")
     taxa = int(dispositivo["default_samplerate"])
@@ -68,10 +131,12 @@ def gravar(espera_maxima):
     antes = deque(maxlen=em_blocos(TEMPO_ANTES) + blocos_inicio)
 
     gravacao = []
+    conferencia = None
     falando = False
     com_som = 0
     silencio = 0
     espera = 0
+    falados = 0
 
     with sd.InputStream(
         device=MICROFONE,
@@ -99,95 +164,107 @@ def gravar(espera_maxima):
                     falando = True
                     gravacao = list(antes)
 
+                    if ao_comecar:
+                        ao_comecar()
+
                 elif espera >= em_blocos(espera_maxima):
-                    return None, taxa
+                    return None, None
 
                 continue
 
             gravacao.append(audio)
+            falados += 1
             silencio = 0 if tem_som else silencio + 1
 
-            if silencio >= em_blocos(TEMPO_SILENCIO):
+            terminou = (silencio >= em_blocos(TEMPO_SILENCIO)
+                        or len(gravacao) >= em_blocos(TEMPO_MAXIMO))
+
+            if conferir and not conferencia and (
+                terminou or falados >= em_blocos(TEMPO_CHAMADO)
+            ):
+                comeco = np.concatenate(gravacao)
+                conferencia = _segundo_plano.submit(
+                    lambda: conferir(para_16k(comeco, taxa))
+                )
+
+            if terminou:
                 break
 
-            if len(gravacao) >= em_blocos(TEMPO_MAXIMO):
-                break
-
-    return np.concatenate(gravacao), taxa
-
-
-_ultima_fala = None
-
-
-def melhorar(texto):
-    """Refaz a última transcrição no Groq, que entende melhor.
-
-    Só é chamado depois que o Jarvis foi chamado. Se o Groq falhar,
-    devolve o texto que o PC já tinha entendido.
-    """
-    if _ultima_fala is None:
-        return texto
-
-    arquivo = io.BytesIO()
-    audio = np.clip(_ultima_fala, -1, 1)
-    wavfile.write(arquivo, 16000, (audio * 32767).astype(np.int16))
-
-    try:
-        return nuvem.transcrever(arquivo.getvalue()) or texto
-
-    except Exception as erro:
-        print(f"[usando a transcrição do PC: {erro}]")
-        return texto
-
-
-def ouvir(espera=TEMPO_ESPERA, silencioso=False):
-    """Ouve uma fala e devolve o texto. silencioso=True: modo de espera."""
-
-    global _ultima_fala
-    _ultima_fala = None
-
-    if not silencioso:
-        print("\n🎙️ Ouvindo... Pode falar, senhor.")
-
-    audio, taxa = gravar(espera)
-
-    if audio is None:
-        if not silencioso:
-            print("Nenhuma fala detectada.")
-        return ""
+    parou_de_falar = time.perf_counter() - silencio / BLOCOS_POR_SEGUNDO
+    completo = np.concatenate(gravacao)
 
     if DIAGNOSTICO:
         print(
-            f"[gravação: {len(audio) / taxa:.1f}s | "
-            f"pico: {np.max(np.abs(audio)):.3f}]"
+            f"[gravação: {len(completo) / taxa:.1f}s | "
+            f"pico: {np.max(np.abs(completo)):.3f}]"
         )
 
-    if not silencioso:
-        print("🧠 Interpretando sua fala...")
+    return para_16k(completo, taxa), conferencia
 
-    divisor = gcd(taxa, 16000)
 
-    audio = resample_poly(
-        audio,
-        16000 // divisor,
-        taxa // divisor
-    ).astype(np.float32)
+def ouvir(espera=TEMPO_ESPERA):
+    """No meio da conversa: tudo o que for dito é para o Jarvis."""
 
-    _ultima_fala = audio
+    print("\n🎙️ Ouvindo... Pode falar, senhor.")
 
-    segmentos, _ = modelo.transcribe(
-        audio,
-        language="pt",
-        beam_size=BEAM_SIZE,
-        vad_filter=True,
-        initial_prompt="Conversa com o assistente Jarvis.",
-        condition_on_previous_text=False
+    audio, _ = gravar(espera, ao_comecar=nuvem.aquecer)
+
+    if audio is None:
+        return ""
+
+    _ao_mudar("pensando")
+
+    # Barulho sem voz não vai para o Groq
+    if not get_speech_timestamps(audio):
+        return ""
+
+    return transcrever(audio)
+
+
+def aguardar_chamado(espera, foi_chamado):
+    """Espera alguém dizer "Jarvis". Retorna (texto, chamou?).
+
+    O "Jarvis" é procurado só no PC. O áudio vai para o Groq apenas
+    depois que ele é encontrado.
+    """
+
+    def conferir(comeco):
+        achou = foi_chamado(transcrever_no_pc(comeco))
+
+        if achou:
+            nuvem.aquecer()
+            _ao_mudar("ouvindo")
+
+        return achou
+
+    audio, conferencia = gravar(espera, conferir=conferir)
+
+    if audio is None:
+        return "", False
+
+    # Caso comum: "Jarvis, ..." já foi notado enquanto a pessoa falava
+    if conferencia.result():
+        _ao_mudar("pensando")
+        return transcrever(audio), True
+
+    # Pode ter vindo no fim: "abre o YouTube, Jarvis"
+    texto = transcrever_no_pc(audio)
+
+    if foi_chamado(texto):
+        _ao_mudar("pensando")
+        return transcrever(audio, reserva=texto), True
+
+    return texto, False
+
+
+def preparar():
+    """Primeira transcrição, que é mais lenta, antes de precisar dela."""
+    _segundo_plano.submit(
+        lambda: list(modelo.transcribe(
+            np.zeros(16000, dtype=np.float32), language="pt", beam_size=1,
+            temperature=0
+        )[0])
     )
-
-    return " ".join(
-        segmento.text.strip()
-        for segmento in segmentos
-    ).strip()
 
 
 if __name__ == "__main__":

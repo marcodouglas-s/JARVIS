@@ -2,7 +2,7 @@
 
 Assistente pessoal por voz, em português, para Windows. Fica em espera até ouvir "Jarvis", entende o pedido, age no computador e responde falando.
 
-**Versão atual:** 5.1 ([histórico de versões](CHANGELOG.md))
+**Versão atual:** 5.2 ([histórico de versões](CHANGELOG.md))
 
 ## O que ele faz
 
@@ -84,10 +84,12 @@ Para testar comandos digitando, sem microfone, rode `automacao.py`.
 |---|---|
 | Não detecta sua voz | Baixe `LIMITE_SILENCIO` em `ouvido.py` |
 | Continua gravando depois que você para | Suba `LIMITE_SILENCIO` |
-| Corta sua fala no meio | Suba `TEMPO_SILENCIO` |
+| Corta sua fala no meio | Suba `TEMPO_SILENCIO` em `ouvido.py` para `0.8` |
 | Quer mais tempo para continuar a conversa | Suba `JANELA_CONVERSA` em `main.py` |
 | Quer incluir um site | Acrescente em `SITES`, em `automacao.py` |
 | Quer trocar a voz | Mude `MODELO_VOZ` em `voz.py` |
+
+O rodapé do painel mostra quantos segundos ele levou para começar a responder, contados desde que você parou de falar.
 
 ## Privacidade
 

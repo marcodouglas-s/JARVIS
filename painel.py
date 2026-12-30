@@ -23,6 +23,7 @@ _estado = {
     "jarvis": "",
     "cerebro": "",
     "timers": [],
+    "tempo": None,           # segundos entre você parar de falar e ele responder
     "nivel": 0,
     "onda": None,            # volume da fala atual, para animar junto com a voz
 }

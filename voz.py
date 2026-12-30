@@ -1,3 +1,4 @@
+import functools
 import io
 import queue
 import re
@@ -85,6 +86,7 @@ def medir_onda(wav, ms=50):
     return {"ms": ms, "v": [round(float(v / maximo), 2) for v in volumes]}
 
 
+@functools.lru_cache(maxsize=64)   # frases repetidas saem na hora
 def gerar_audio(texto):
     texto = limpar_texto(texto)
 
@@ -156,6 +158,15 @@ threading.Thread(target=_tocar, daemon=True).start()
 def enfileirar(texto):
     """Fala sem travar o programa."""
     _textos.put(texto)
+
+
+def preparar(*textos):
+    """Deixa frases comuns prontas, sem falar."""
+    def gerar():
+        for texto in textos:
+            gerar_audio(texto)
+
+    threading.Thread(target=gerar, daemon=True).start()
 
 
 def esperar():

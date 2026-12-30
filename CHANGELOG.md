@@ -1,5 +1,19 @@
 # Histórico de versões
 
+## 5.2 (30/12/2026)
+
+### Mais rápido
+- A fala não é mais transcrita duas vezes (no PC e depois no Groq).
+- O "Jarvis" é procurado enquanto você ainda está falando.
+- A conexão com o Groq fica aberta entre os pedidos.
+- A pausa que encerra a fala caiu de 0,8 para 0,6 segundo.
+- A voz começa no primeiro trecho da resposta, sem esperar a frase toda.
+- Respostas mais curtas e diretas, e frases comuns já prontas.
+- Quando o limite de um modelo do Groq acaba, ele não perde tempo tentando de novo.
+
+### Novo
+- O painel mostra o tempo de cada resposta.
+
 ## 5.1 (30/12/2026)
 
 ### Novo

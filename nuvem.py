@@ -1,10 +1,16 @@
 """Acesso ao Groq (IA e reconhecimento de voz pela internet)."""
 
+import http.client
 import json
 import os
-import urllib.error
+import ssl
+import threading
+import time
 import urllib.request
 import uuid
+
+from contextlib import contextmanager
+from urllib.parse import urlsplit
 
 URL = "https://api.groq.com/openai/v1"
 
@@ -37,44 +43,150 @@ class SemNuvem(Exception):
     """O Groq não pôde atender: hora de usar a IA do próprio PC."""
 
 
-def _pedir(caminho, corpo, tipo, timeout):
-    requisicao = urllib.request.Request(
-        URL + caminho,
-        data=corpo,
-        headers={
-            "Authorization": f"Bearer {CHAVE}",
-            "Content-Type": tipo,
-            "User-Agent": "Jarvis/4.0"
-        }
-    )
+# Conexões abertas ficam guardadas: abrir uma nova a cada pedido custa caro
+VALIDADE = 45            # segundos que uma conexão parada ainda é usada
 
-    return urllib.request.urlopen(requisicao, timeout=timeout)
+_seguranca = ssl.create_default_context()
+_livres = []             # (conexão, momento em que ficou livre)
+_trava = threading.Lock()
+_esgotados = {}          # modelo -> momento em que o limite volta
 
 
+def _nova_conexao():
+    partes = urlsplit(URL)
+
+    if partes.scheme == "http":
+        conexao = http.client.HTTPConnection(partes.netloc, timeout=8)
+    else:
+        proxy = urllib.request.getproxies().get("https")
+
+        if proxy and not urllib.request.proxy_bypass(partes.hostname):
+            endereco = urlsplit(proxy if "//" in proxy else "//" + proxy)
+            conexao = http.client.HTTPSConnection(
+                endereco.hostname, endereco.port or 8080,
+                timeout=8, context=_seguranca
+            )
+            conexao.set_tunnel(partes.hostname)
+        else:
+            conexao = http.client.HTTPSConnection(
+                partes.netloc, timeout=8, context=_seguranca
+            )
+
+    conexao.connect()
+
+    return conexao
+
+
+def _tirar_livre():
+    """Chamar com a trava. Devolve uma conexão ainda válida, ou None."""
+    while _livres:
+        conexao, momento = _livres.pop()
+
+        if time.monotonic() - momento < VALIDADE:
+            return conexao
+
+        conexao.close()
+
+    return None
+
+
+def aquecer():
+    """Deixa uma conexão pronta enquanto a pessoa ainda está falando.
+
+    Só abre a conexão: nenhum áudio ou texto é enviado aqui.
+    """
+    def abrir():
+        with _trava:
+            try:
+                conexao = _tirar_livre() or _nova_conexao()
+                _livres.append((conexao, time.monotonic()))
+
+            except (OSError, http.client.HTTPException):
+                pass
+
+    if CHAVE:
+        threading.Thread(target=abrir, daemon=True).start()
+
+
+def _enviar(caminho, corpo, tipo, timeout):
+    """Devolve (conexão, resposta)."""
+
+    while True:
+        with _trava:
+            conexao = _tirar_livre()
+
+        reaproveitada = conexao is not None
+
+        try:
+            if not reaproveitada:
+                conexao = _nova_conexao()
+
+            conexao.sock.settimeout(timeout)
+            conexao.request("POST", urlsplit(URL).path + caminho, corpo, {
+                "Authorization": f"Bearer {CHAVE}",
+                "Content-Type": tipo,
+                "User-Agent": "Jarvis/5.2"
+            })
+
+            return conexao, conexao.getresponse()
+
+        except (OSError, http.client.HTTPException) as erro:
+            if conexao:
+                conexao.close()
+
+            # O servidor pode ter fechado uma conexão guardada: tenta outra
+            if not reaproveitada or isinstance(erro, TimeoutError):
+                raise SemNuvem("sem conexão com o Groq") from erro
+
+
+def _devolver(conexao, resposta):
+    """Guarda a conexão para o próximo pedido, se ela puder ser usada."""
+    if resposta.isclosed() and not resposta.will_close:
+        with _trava:
+            _livres.append((conexao, time.monotonic()))
+    else:
+        conexao.close()
+
+
+@contextmanager
 def _tentar(modelos, montar, caminho, timeout):
     if not CHAVE:
         raise SemNuvem("chave do Groq não encontrada")
 
-    motivo = ""
+    motivo = "limite de uso do Groq atingido"
 
     for modelo in modelos:
+
+        if time.monotonic() < _esgotados.get(modelo, 0):
+            continue
+
         corpo, tipo = montar(modelo)
+        conexao, resposta = _enviar(caminho, corpo, tipo, timeout)
 
         try:
-            return _pedir(caminho, corpo, tipo, timeout)
+            if resposta.status == 200:
+                yield resposta
+                return
 
-        except urllib.error.HTTPError as erro:
-            if erro.code == 401:
-                raise SemNuvem("o Groq recusou a chave") from erro
+            detalhe = resposta.read().decode("utf-8", "replace")[:200]
 
-            if erro.code == 429:
-                motivo = "limite de uso do Groq atingido"
-            else:
-                detalhe = erro.read().decode("utf-8", "replace")[:200]
-                motivo = f"erro {erro.code} do Groq: {detalhe}"
+        finally:
+            _devolver(conexao, resposta)
 
-        except OSError as erro:
-            raise SemNuvem("sem conexão com o Groq") from erro
+        if resposta.status == 401:
+            raise SemNuvem("o Groq recusou a chave")
+
+        if resposta.status == 429:
+            # Não perde tempo com este modelo até o limite voltar
+            try:
+                pausa = float(resposta.headers.get("retry-after", 20))
+            except ValueError:
+                pausa = 20
+
+            _esgotados[modelo] = time.monotonic() + pausa
+            motivo = "limite de uso do Groq atingido"
+        else:
+            motivo = f"erro {resposta.status} do Groq: {detalhe}"
 
     raise SemNuvem(motivo)
 
@@ -107,6 +219,7 @@ def conversar(mensagens, ferramentas):
             linha = linha[5:].strip()
 
             if linha == "[DONE]":
+                resposta.read()   # termina a leitura para reaproveitar a conexão
                 break
 
             evento = json.loads(linha)

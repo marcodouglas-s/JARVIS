@@ -52,13 +52,22 @@ historico = []
 ultimo_cerebro = ""   # quem respondeu por último, para o painel
 
 
-def separar_frase(trecho):
-    """Devolve (frase pronta ou None, resto)."""
+def separar_frase(trecho, primeira=False):
+    """Devolve (frase pronta ou None, resto).
+
+    A primeira parte sai mais curta, para a voz começar logo.
+    """
 
     achou = FIM_DE_FRASE.search(trecho)
 
     if achou:
         return trecho[:achou.end()].strip(), trecho[achou.end():]
+
+    if primeira:
+        virgula = trecho.find(", ", 18)
+
+        if virgula >= 0:
+            return trecho[:virgula + 1].strip(), trecho[virgula + 2:]
 
     if len(trecho) >= 65:
         virgula = trecho.rfind(", ")
@@ -156,6 +165,7 @@ def pensar(pergunta):
     inicio = time.perf_counter()
     resposta_completa = ""
     trecho = ""
+    primeira = True
 
     for tipo, *conteudo in gerar(pergunta):
 
@@ -180,9 +190,10 @@ def pensar(pergunta):
         resposta_completa += palavra
         trecho += palavra
 
-        frase, trecho = separar_frase(trecho)
+        frase, trecho = separar_frase(trecho, primeira)
 
         if frase:
+            primeira = False
             yield frase
 
     print()
