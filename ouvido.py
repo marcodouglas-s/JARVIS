@@ -39,7 +39,7 @@ OUTRAS_BUSCAS = 2.5           # e de tanto em tanto, se a fala continuar
 
 # O Whisper acerta mais quando recebe exemplos do que costuma ser dito. Sem
 # isso, "chega" e "espere" saem errados na maioria das vezes.
-DICA_CHAMADO = "Jarvis, abre o YouTube. Jarvis, que horas são?"
+DICA_CHAMADO = "Jarvis."
 DICA_INTERROMPER = ("Jarvis, pare. Chega. Silêncio. Pode parar. Espere. "
                     "Deixa pra lá.")
 
@@ -61,6 +61,8 @@ def em_paralelo(funcao, *dados):
     futuro = Future()
 
     def rodar():
+        if not futuro.set_running_or_notify_cancel():
+            return
         try:
             futuro.set_result(funcao(*dados))
         except BaseException as erro:
@@ -162,7 +164,7 @@ def transcrever(audio):
         except nuvem.SemNuvem as erro:
             print(f"[usando a transcrição do PC: {erro}]")
 
-    return transcrever_no_pc(audio, beam_size=3)
+    return transcrever_no_pc(audio, beam_size=3, dica=None)
 
 
 def trechos_com_voz(audio_16k):
@@ -301,6 +303,10 @@ class Escuta:
             certeza = self._detector.ouvir(bloco)
 
             if certeza >= CERTEZA:
+                if conferencia is not None:
+                    conferencia.cancel()
+                # A detecção pode chegar quando o pedido rápido já começou,
+                # ou acabou. Aproveita o áudio que já está na memória.
                 return self.ouvir_pedido(list(blocos)[-40:], list(volumes)[-40:], 0)
 
             # Alguém perto do microfone começou a falar? Quem está ao fundo
@@ -344,7 +350,8 @@ class Escuta:
         nuvem.aquecer()
         voz.abrir_saida()
 
-        # Só o nome ainda não é um pedido: precisa haver voz depois dele
+        # O detector já autorizou a escuta. Aproveita a gravação anterior
+        # para não exigir uma pausa artificial entre o nome e o pedido.
         inicio = time.perf_counter()
         blocos, volumes = blocos or [], volumes or []
         no_nome = len(blocos) - depois
@@ -353,7 +360,12 @@ class Escuta:
         minimo = ajustes["escuta"]["limite_volume"]
         limite = max(minimo, 0.3 * max(pico, self._volume_da_pessoa))
 
-        while sum(v > limite for v in volumes[no_nome:]) < 4:
+        # Se já houve captura na ativação, grava até o fim da frase,
+        # mesmo que não haja mais voz depois do instante da detecção.
+        # Um chamado isolado vira o cumprimento normal do assistente.
+        # Na interrupção sem buffer, ainda espera o começo do pedido.
+        capturado = bool(blocos)
+        while not capturado and sum(v > limite for v in volumes[no_nome:]) < 4:
             if self.deve_parar(gravando=True):
                 return None
 
@@ -517,7 +529,10 @@ class Escuta:
             cheio = len(blocos) * DURACAO_BLOCO >= maximo
 
             if pausa < PAUSA_ANTECIPAR and not cheio:
-                antecipada = None            # voltou a falar
+                if antecipada is not None:
+                    antecipada.cancel()
+                    antecipada = None        # voltou a falar
+                    self.ao_mudar("ouvindo")
                 continue
 
             if antecipada is None:

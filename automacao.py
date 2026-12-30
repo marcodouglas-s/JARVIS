@@ -546,8 +546,29 @@ def _guardar(fato, tipo=None):
     if not guardado:
         return ajustar("Do que devo me lembrar, senhor?")
 
-    return frase("lembrarei_trabalho" if guardado["tipo"] == "trabalho"
-                 else "lembrarei")
+    # Confirma o conteúdo real para detectar um eventual erro de transcrição.
+    # A fala fica curta mesmo quando a lembrança é longa.
+    texto = guardado["texto"]
+    trecho = texto if len(texto) <= 180 else texto[:177].rstrip() + "..."
+    prefixo = "Guardado como assunto de trabalho" if guardado["tipo"] == "trabalho" else "Guardado"
+    return ajustar(f"{prefixo}, senhor: {trecho}.")
+
+
+def _consultar_projeto(descricao):
+    """Consulta explícita, local, sem pedir à IA que adivinhe um nome."""
+    termos = set(normalizar(descricao).split()) - {"de", "do", "da", "o", "a", "meu", "minha"}
+    candidatos = []
+    for fato in memoria.listar():
+        palavras = set(normalizar(fato["texto"]).split())
+        if "projeto" in palavras and termos <= palavras:
+            if re.search(r"\b(?:se chama|chama se|nome|chamado|chamada)\b",
+                         normalizar(fato["texto"])):
+                candidatos.append(fato["texto"])
+    if not candidatos:
+        return ajustar("Não encontrei esse nome na minha memória, senhor.")
+    if len(candidatos) == 1:
+        return ajustar(f"Na minha memória, senhor: {candidatos[0]}.")
+    return ajustar("Encontrei estas lembranças, senhor: " + "; ".join(candidatos[-3:]) + ".")
 
 
 def _esquecer(fato):
@@ -723,6 +744,13 @@ def interpretar(texto, da_ia=False):
 
     if re.search(r"\bo que (?:voce )?(?:lembra|sabe) (?:de|sobre) mim\b", comando):
         return Comando("memoria", _dizer_memoria, True)
+
+    achou = re.fullmatch(
+        r"(?:qual (?:e )?o nome do meu projeto|como (?:se )?chama (?:o )?meu projeto)"
+        r"(?: (.+))?", comando
+    )
+    if achou:
+        return Comando("consultar projeto", lambda: _consultar_projeto(achou[1] or ""))
 
     if re.match(r"(?:esquec[ae]|apag(?:a|ue)) (?:tudo|a memoria|sua memoria|"
                 r"(?:toda )?a sua memoria)$", comando):

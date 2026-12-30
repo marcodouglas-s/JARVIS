@@ -230,21 +230,15 @@ class Jarvis:
             self.conversando = True
 
             if motivo == "chamado":
-                self.escuta.microfone.limpar()
+                # A continuação do pedido pode já estar no microfone.
                 return self.escuta.ouvir_pedido()
 
             if motivo == "pedido" and separar_chamado(texto)[1]:
                 agora = time.perf_counter()
                 return ouvido.Fala(texto, True, {"parou": agora, "texto": agora})
 
-        # O fim da própria voz ainda pode estar no ar
-        self.escuta.microfone.limpar()
-
-        for _ in range(3):
-            if voz.ocupada() or self._deve_parar(gravando=True):
-                break
-            self.escuta.microfone.ler()
-
+        # A vigília já leu o áudio durante a reprodução. Não descarte
+        # blocos novos: o usuário pode começar a próxima frase imediatamente.
         return None
 
     # RESPOSTAS

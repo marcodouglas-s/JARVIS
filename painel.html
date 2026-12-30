@@ -4,138 +4,176 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>Jarvis</title>
+<title>JARVIS | Interface Neural</title>
 <style>
-  :root {
-    --fundo: #0c1013;
-    --texto: #e6ecee;
-    --apagado: #7d8a90;
-    --linha: #232c31;
-    --cor: #7d8a90;
-  }
-  * { box-sizing: border-box; margin: 0; }
-  html, body { height: 100%; }
-  body {
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto auto;
-    padding: clamp(14px, 3vmin, 32px);
-    background: var(--fundo);
-    color: var(--texto);
-    font-family: Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif;
-    overflow: hidden;
-  }
-  header { display: flex; justify-content: space-between; gap: 24px; }
-  #hora {
-    font-size: clamp(28px, 6vmin, 56px);
-    font-weight: 300;
-    line-height: 1;
-    font-variant-numeric: tabular-nums;
-  }
-  #data { margin-top: 6px; color: var(--apagado); font-size: 15px; }
-  #timers {
-    list-style: none; padding: 0; text-align: right; font-size: 15px;
-    max-width: 50%;
-  }
-  #timers li { margin-bottom: 6px; overflow-wrap: anywhere; }
-  #timers b {
-    font-weight: 400; font-size: 20px; margin-left: 10px;
-    font-variant-numeric: tabular-nums;
-  }
-  main { position: relative; min-height: 0; }
-  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-  #estado {
-    position: absolute; inset: 0; display: grid; place-items: center;
-    font-size: clamp(15px, 2.6vmin, 22px); color: var(--cor);
-    transition: color .4s;
-  }
-  #falas {
-    min-height: 6.4em; max-width: 46em; margin: 0 auto; text-align: center;
-    display: flex; flex-direction: column; justify-content: center; gap: 8px;
-  }
-  #voce { color: var(--apagado); font-size: 16px; }
-  #jarvis { font-size: clamp(18px, 3vmin, 26px); line-height: 1.35; text-wrap: balance; }
-  #voce, #jarvis {
-    display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden;
-    -webkit-line-clamp: 2;
-  }
-  #jarvis { -webkit-line-clamp: 3; }
-  footer {
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--linha);
-    color: var(--apagado); font-size: 14px;
-  }
-  button {
-    margin-left: 14px; padding: 5px 12px; font: inherit; cursor: pointer;
-    color: var(--texto); background: none;
-    border: 1px solid #3a464c; border-radius: 6px;
-  }
-  button:hover { background: #1a2226; }
-  button:focus-visible { outline: 2px solid var(--texto); outline-offset: 2px; }
-  button[aria-pressed="true"] { border-color: #b9574f; color: #f0a9a2; }
-  footer > span:last-child { display: flex; gap: 10px; align-items: center; }
-  footer button { margin-left: 0; }
-  #parar { position: absolute; inset: 0; margin: auto; padding: 0; border: 0;
-           border-radius: 50%; width: min(62vmin, 62%); height: min(62vmin, 100%);
-           visibility: hidden; }
-  #parar:hover { background: none; }
-  .falando #parar { visibility: visible; }
-
-  #ajustes {
-    position: fixed; inset: 0 0 0 auto; width: min(400px, 100%);
-    background: #11171a; border-left: 1px solid var(--linha);
-    padding: 22px; overflow-y: auto; font-size: 15px;
-    transform: translateX(100%); visibility: hidden;
-    transition: transform .25s, visibility .25s;
-  }
-  #ajustes.aberto { transform: none; visibility: visible; }
-  #ajustes header { align-items: center; margin-bottom: 18px; }
-  #ajustes h2 { font-size: 20px; font-weight: 400; }
-  #ajustes h3 { font-size: 15px; font-weight: 400; color: var(--texto);
-                margin: 26px 0 10px; padding-top: 18px; border-top: 1px solid var(--linha); }
-  #ajustes p { color: var(--apagado); font-size: 14px; line-height: 1.4; margin: 6px 0; }
-  .grupo { display: flex; flex-wrap: wrap; gap: 8px; }
-  .grupo button { margin: 0; }
-  .grupo button.ativo { border-color: #5ee0c4; color: #5ee0c4; }
-  .controle { display: grid; grid-template-columns: 8.2em 1fr 3.2em; gap: 10px;
-              align-items: center; padding: 5px 0; }
-  .controle output { text-align: right; color: var(--apagado);
-                     font-variant-numeric: tabular-nums; }
-  input[type=range] { width: 100%; accent-color: #92c8ff; }
-  input[type=text], textarea {
-    width: 100%; font: inherit; color: var(--texto); background: var(--fundo);
-    border: 1px solid #3a464c; border-radius: 6px; padding: 7px 9px;
-  }
-  textarea { min-height: 5em; resize: vertical; }
-  .lembranca { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; margin: 6px 0; }
-  .lembranca button { margin: 0; padding: 5px 9px; }
-  summary { cursor: pointer; padding: 6px 0; color: var(--apagado); }
-  #recado { color: #f0a9a2; min-height: 1.3em; }
-
-  @media (max-height: 460px) {
-    footer, #voce { display: none; }
-    #falas { min-height: 3em; }
-  }
+:root {
+  color-scheme: dark;
+  --bg:#070b12; --panel:#0c1420; --surface:#101c29;
+  --text:#e6f0fa; --muted:#8eabc1; --faint:#59758d;
+  --line:rgba(123,171,205,.17); --cor:rgb(102,193,255);
+  --accent:#71d8ff; --radius:16px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;height:100%}
+body{
+  position:relative; isolation:isolate; overflow:hidden;
+  display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;
+  gap:14px;padding:clamp(16px,2.2vw,32px) clamp(18px,3vw,42px);
+  font-family:"Segoe UI",system-ui,sans-serif;font-size:14px;color:var(--text);
+  background:
+    radial-gradient(ellipse at 50% 44%,rgba(37,89,128,.16),transparent 54%),
+    radial-gradient(ellipse at 80% 0%,rgba(22,38,63,.22),transparent 40%),var(--bg);
+}
+body:before{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opacity:.18;
+ background-image:linear-gradient(rgba(110,170,220,.08) 1px,transparent 1px),linear-gradient(90deg,rgba(110,170,220,.08) 1px,transparent 1px);
+ background-size:50px 50px;mask-image:radial-gradient(ellipse at center,black,transparent 84%)}
+body:after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+ box-shadow:inset 0 0 100px 25px #05080f}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:20px;
+ border-bottom:1px solid var(--line);padding:0 0 16px}
+.identity{display:flex;align-items:center;gap:14px}
+.logo{width:42px;height:42px;display:grid;place-items:center;color:var(--accent);
+ border:1px solid rgba(113,216,255,.30);border-radius:12px;
+ background:linear-gradient(150deg,rgba(113,216,255,.11),rgba(17,31,47,.5));
+ box-shadow:0 0 24px rgba(71,170,255,.12)}
+.logo svg{width:26px;height:26px}
+.wordmark{font-size:23px;font-weight:600;letter-spacing:.23em;line-height:1.05}
+.kicker,.eyebrow{font-size:10px;font-weight:650;letter-spacing:.15em;text-transform:uppercase;color:var(--muted)}
+.identity .kicker{margin-top:6px;color:var(--faint)}
+.topright{display:flex;align-items:center;gap:22px}
+.connection{display:flex;align-items:center;gap:7px;font-size:11px;font-weight:600;letter-spacing:.06em;color:var(--muted);white-space:nowrap}
+.connection i{display:block;width:7px;height:7px;border-radius:50%;background:var(--cor);box-shadow:0 0 11px var(--cor)}
+.clock{text-align:right}
+#hora{font-size:clamp(25px,3.3vw,38px);font-weight:300;letter-spacing:-.05em;line-height:1;font-variant-numeric:tabular-nums}
+#data{margin-top:5px;font-size:11px;color:var(--muted)}
+main{position:relative;min-height:0;display:grid;grid-template-columns:minmax(128px,168px) minmax(0,1fr) minmax(128px,168px);gap:24px;align-items:center}
+.side{z-index:2;min-width:0;align-self:center;display:flex;flex-direction:column;gap:12px}
+.side .eyebrow{padding:0 0 6px 0;display:flex;gap:7px;align-items:center}
+.side .eyebrow:before{content:"";width:4px;height:4px;border-radius:1px;transform:rotate(45deg);background:var(--accent)}
+.data-card{min-width:0;border:1px solid var(--line);border-radius:11px;padding:13px 13px 12px;
+ background:linear-gradient(145deg,rgba(17,30,45,.76),rgba(9,17,27,.38))}
+.data-card .key{font-size:10px;color:var(--muted);letter-spacing:.11em;text-transform:uppercase}
+.data-card .value{margin-top:6px;font-size:14px;line-height:1.3;font-weight:550;color:var(--text);overflow-wrap:anywhere}
+.data-card .small{font-size:10px;color:var(--faint);line-height:1.4;margin-top:5px}
+.data-card .signal{display:flex;align-items:center;gap:7px}
+.data-card .signal i{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--cor);box-shadow:0 0 11px var(--cor)}
+.meter{height:4px;background:#172b3b;border-radius:4px;overflow:hidden;margin-top:12px}
+#nivel-bar{height:100%;width:0;background:var(--cor);border-radius:4px;box-shadow:0 0 8px var(--cor);transition:width .13s linear}
+#latencia{font-size:27px;letter-spacing:-.035em;font-weight:350;font-variant-numeric:tabular-nums;color:var(--accent)}
+#timers{margin:0;padding:0;list-style:none;font-size:11px;color:var(--muted)}
+#timers li{margin-top:9px;display:flex;justify-content:space-between;gap:8px;overflow-wrap:anywhere}
+#timers b{font-weight:550;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap}
+.hero{position:relative;isolation:isolate;min-height:0;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.hero:before{content:"";position:absolute;inset:11% 2%;border-radius:50%;background:radial-gradient(ellipse,rgba(57,139,198,.10),transparent 68%);z-index:-1}
+#nucleo{position:absolute;inset:0 0 45px;display:block;width:100%;height:calc(100% - 45px);pointer-events:none}
+.hero-label{position:absolute;bottom:8px;left:0;right:0;text-align:center;pointer-events:none;z-index:1}
+.core-label{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--cor);font-weight:600;font-size:10px;letter-spacing:.21em;text-transform:uppercase;transition:color .25s}
+.core-label:before,.core-label:after{content:"";width:24px;height:1px;background:var(--cor);opacity:.45}
+#estado{font-size:clamp(18px,2.4vw,25px);line-height:1.2;font-weight:500;letter-spacing:-.01em;margin-top:6px;text-shadow:0 0 22px rgba(88,179,255,.2)}
+#parar{z-index:3;position:absolute;top:0;bottom:45px;left:50%;transform:translateX(-50%);height:min(72%,260px);width:min(75%,260px);margin:auto 0;border-radius:50%;visibility:hidden;opacity:0;padding:0;background:transparent;border:0}
+body.falando #parar{visibility:visible}
+body.falando #parar:hover{opacity:1;background:rgba(71,152,211,.06);border:1px solid rgba(113,216,255,.18)}
+body.falando #parar:focus-visible{opacity:1}
+#falas{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.45fr);gap:12px;min-height:104px}
+.dialog{display:flex;flex-direction:column;justify-content:center;min-width:0;border:1px solid var(--line);
+ padding:15px 16px;border-radius:var(--radius);background:linear-gradient(145deg,rgba(16,29,43,.8),rgba(11,20,32,.62))}
+.dialog-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.dialog-head svg{width:15px;height:15px;color:var(--muted)}
+.dialog-head span{font-size:10px;text-transform:uppercase;letter-spacing:.15em;font-weight:700;color:var(--muted)}
+.dialog.response{border-color:rgba(113,216,255,.20);position:relative}
+.dialog.response .dialog-head span,.dialog.response .dialog-head svg{color:var(--accent)}
+#voce,#jarvis{margin:0;word-break:break-word;overflow-wrap:anywhere;line-height:1.42;max-height:5.9em;overflow-y:auto;scrollbar-width:thin}
+#voce{font-size:14px;color:var(--muted)}
+#jarvis{font-size:clamp(16px,1.55vw,22px);font-weight:490;letter-spacing:-.018em;color:var(--text)}
+#voce:empty:before{content:"Sua fala aparece aqui";color:var(--faint)}
+#jarvis:empty:before{content:"Aguardando interação";color:var(--faint);font-size:15px;font-weight:400}
+footer{display:flex;align-items:center;justify-content:space-between;gap:14px;padding-top:12px;border-top:1px solid var(--line)}
+.foot-meta{min-width:0;color:var(--muted);font-size:11px;line-height:1.3}
+#cerebro{display:block;max-width:390px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.footer-tag{margin-top:4px;font-size:9px;letter-spacing:.13em;color:var(--faint);text-transform:uppercase}
+.actions{display:flex;align-items:center;gap:9px;flex:0 0 auto}
+button{font:inherit;cursor:pointer;color:var(--text);background:rgba(15,27,41,.75);border:1px solid var(--line);border-radius:9px;padding:8px 12px;transition:background .18s,border-color .18s,color .18s;white-space:nowrap}
+button:hover{background:#172938;border-color:rgba(113,216,255,.35)}
+button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button[aria-pressed="true"]{border-color:rgba(255,136,132,.55);color:#ffa9a2;background:rgba(90,35,37,.22)}
+.actions button{display:inline-flex;align-items:center;gap:7px;padding:10px 13px;font-size:12px;font-weight:550}
+.actions svg{width:16px;height:16px;flex-shrink:0}
+#desligar{color:#f8a3a0;border-color:rgba(248,163,160,.25)}
+#desligar:hover{background:rgba(112,40,43,.38)}
+#abrir{color:var(--accent);border-color:rgba(113,216,255,.25)}
+#ajustes{position:fixed;z-index:20;inset:0 0 0 auto;width:min(455px,100%);padding:24px;
+ background:linear-gradient(150deg,#111d2b,#0a111c);border-left:1px solid var(--line);box-shadow:-25px 0 70px #02060c9c;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+ transform:translateX(102%);visibility:hidden;transition:transform .25s,visibility .25s}
+#ajustes.aberto{transform:none;visibility:visible}
+#ajustes header{display:flex;align-items:center;justify-content:space-between;margin-bottom:15px;gap:15px}
+#ajustes h2{font-size:23px;font-weight:550;letter-spacing:-.015em;margin:0}
+#ajustes h3{font-size:14px;font-weight:650;margin:24px 0 12px;padding-top:16px;border-top:1px solid var(--line)}
+#ajustes p{font-size:12px;line-height:1.5;margin:7px 0;color:var(--muted)}
+.grupo{display:flex;flex-wrap:wrap;gap:8px}
+.grupo button.ativo{color:var(--accent);border-color:rgba(113,216,255,.55);background:rgba(41,114,166,.17)}
+.controle{display:grid;grid-template-columns:minmax(88px,8.5em) minmax(0,1fr) 3em;gap:9px;align-items:center;padding:7px 0;color:var(--muted);font-size:13px}
+.controle output{text-align:right;color:var(--text);font-variant-numeric:tabular-nums}
+input[type=range],input[type=checkbox]{accent-color:var(--accent)}
+input[type=range]{width:100%;min-width:0}
+input[type=text],textarea{width:100%;min-width:0;font:inherit;color:var(--text);background:#09121d;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+textarea{min-height:5em;resize:vertical}
+.lembranca{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;margin:7px 0}
+.lembranca button{padding:6px 8px;font-size:12px}
+summary{cursor:pointer;padding:9px 0;color:var(--muted)}
+#recado{min-height:1.3em;color:#f9a4a4!important}
+#shade{position:fixed;inset:0;z-index:19;background:#02060c94;visibility:hidden;opacity:0;transition:opacity .25s,visibility .25s}
+#shade.aberto{visibility:visible;opacity:1}
+@media(max-width:760px){main{grid-template-columns:minmax(0,1fr);gap:0}.side{display:none}.topbar{padding-bottom:12px}.topright{gap:12px}.connection{display:none}.wordmark{font-size:21px}#falas{min-height:92px}.dialog{padding:12px}.actions button{padding:9px 10px}#cerebro{max-width:180px}.footer-tag{display:none}}
+@media(max-width:520px){body{padding:13px;gap:10px}.topbar{gap:10px}.logo{width:34px;height:34px}.logo svg{width:21px;height:21px}.identity{gap:9px}.identity .kicker{font-size:8px;letter-spacing:.08em}.wordmark{font-size:17px;letter-spacing:.16em}#data{font-size:10px}#falas{grid-template-columns:1fr;gap:7px}.dialog{padding:9px 11px}.dialog-head{margin-bottom:4px}#voce{font-size:12px;max-height:2.8em}#jarvis{font-size:16px;max-height:4.3em}.actions{gap:5px}.actions button{padding:7px 8px;font-size:10px;gap:4px}.actions svg{width:13px;height:13px}#cerebro{max-width:100px;font-size:10px}.hero-label{bottom:4px}#estado{font-size:17px}}
+@media(max-height:580px){body{padding-top:12px;padding-bottom:12px;gap:9px}.topbar{padding-bottom:9px}.side{gap:7px}.data-card{padding:9px}.data-card .small{display:none}.dialog{padding:10px 13px}#falas{min-height:75px}#voce,#jarvis{max-height:3.2em}footer{padding-top:8px}.hero-label{bottom:2px}#nucleo{bottom:38px;height:calc(100% - 38px)}}
+@media(max-height:390px){body{overflow:auto;min-height:400px}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important}}
 </style>
 </head>
 <body>
-<header>
-  <div><div id="hora"></div><div id="data"></div></div>
-  <ul id="timers" aria-label="Timers"></ul>
+<header class="topbar">
+  <div class="identity">
+    <div class="logo" aria-hidden="true"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.25"><path d="M14 2.7 24 8.4v11.2L14 25.3 4 19.6V8.4Z"/><path d="M14 8 19.2 11v6L14 20l-5.2-3v-6Z"/><path d="M14 2.7V8m10 11.6-4.8-2.6M4 19.6 8.8 17"/><circle cx="14" cy="14" r="2.15" fill="currentColor" stroke="none"/></svg></div>
+    <div><div class="wordmark">JARVIS</div><div class="kicker">Interface neural pessoal</div></div>
+  </div>
+  <div class="topright">
+    <div class="connection"><i></i><span id="conexao">Inicializando</span></div>
+    <div class="clock"><div id="hora"></div><div id="data"></div></div>
+  </div>
 </header>
 <main>
-  <canvas id="nucleo" aria-hidden="true"></canvas>
-  <div id="estado" role="status"></div>
-  <button id="parar" type="button" aria-label="Parar de falar" title="Parar de falar (Esc)"></button>
+  <section class="side" aria-label="Sistema">
+    <div class="eyebrow">Sistema</div>
+    <div class="data-card"><div class="key">Motor de IA</div><div id="motor" class="value">Aguardando</div><div id="motor-desc" class="small">Inicialização do núcleo</div></div>
+    <div class="data-card"><div class="key">Microfone</div><div class="value signal"><i></i><span id="mic-status">Ativo</span></div><div class="meter" aria-hidden="true"><div id="nivel-bar"></div></div></div>
+  </section>
+  <div class="hero">
+    <canvas id="nucleo" aria-hidden="true"></canvas>
+    <div class="hero-label"><div class="core-label">NÚCLEO NEURAL</div><div id="estado" role="status">Inicializando</div></div>
+    <button id="parar" type="button" aria-label="Parar de falar" title="Parar de falar (Esc)"></button>
+  </div>
+  <section class="side" aria-label="Telemetria">
+    <div class="eyebrow">Telemetria</div>
+    <div class="data-card"><div class="key">Tempo de resposta</div><div id="latencia" class="value">—</div><div class="small">Última interação</div></div>
+    <div class="data-card"><div class="key">Temporizadores</div><div id="timer-count" class="value">Nenhum ativo</div><ul id="timers" aria-label="Timers"></ul></div>
+  </section>
 </main>
-<div id="falas"><p id="voce"></p><p id="jarvis"></p></div>
-<footer><span id="cerebro"></span><span>
-  <button id="microfone" type="button" aria-pressed="false">Desativar microfone</button>
-  <button id="abrir" type="button" aria-expanded="false">Ajustes</button>
-  <button id="desligar" type="button">Desligar</button>
-</span></footer>
+<div id="falas">
+  <div class="dialog"><div class="dialog-head"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-3 0h6"/></svg><span>Você</span></div><p id="voce"></p></div>
+  <div class="dialog response"><div class="dialog-head"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M3 12h4l2.5-4 3 8 2.5-4H21"/></svg><span>Jarvis</span></div><p id="jarvis"></p></div>
+</div>
+<footer>
+  <div class="foot-meta"><span id="cerebro"></span><div class="footer-tag">JARVIS · Controle de voz</div></div>
+  <div class="actions">
+    <button id="microfone" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-3 0h6"/></svg><span id="mic-label">Microfone</span></button>
+    <button id="abrir" type="button" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4v16M12 4v16M19 4v16"/><circle cx="5" cy="8" r="2" fill="#0d1824"/><circle cx="12" cy="15" r="2" fill="#0d1824"/><circle cx="19" cy="10" r="2" fill="#0d1824"/></svg>Ajustes</button>
+    <button id="desligar" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v9M6.4 5.8a8.5 8.5 0 1 0 11.2 0"/></svg>Desligar</button>
+  </div>
+</footer>
+<div id="shade" aria-hidden="true"></div>
 
 <aside id="ajustes" aria-label="Ajustes">
-  <header><h2>Ajustes</h2><button id="fechar" type="button">Fechar</button></header>
+  <header><div><div class="eyebrow">Configuração do sistema</div><h2>Ajustes</h2></div><button id="fechar" type="button">Fechar</button></header>
   <p id="recado" role="alert"></p>
 
   <div class="grupo" id="modos"></div>
@@ -171,13 +209,13 @@
 <script>
 const $ = id => document.getElementById(id);
 const MODOS = {
-  iniciando:     ["Iniciando", [125, 138, 144]],
-  espera:        ["Diga “Jarvis”", [125, 150, 160]],
-  ouvindo:       ["Ouvindo", [94, 224, 196]],
-  interpretando: ["Interpretando", [150, 212, 150]],
-  pensando:      ["Pensando", [242, 178, 92]],
-  executando:    ["Executando", [206, 182, 255]],
-  falando:       ["Respondendo", [146, 200, 255]],
+  iniciando:     ["Iniciando", [118, 157, 192]],
+  espera:        ["Diga “Jarvis”", [102, 193, 255]],
+  ouvindo:       ["Ouvindo", [80, 236, 211]],
+  interpretando: ["Interpretando", [112, 223, 193]],
+  pensando:      ["Pensando", [244, 190, 109]],
+  executando:    ["Executando", [176, 154, 255]],
+  falando:       ["Respondendo", [114, 215, 255]],
   mudo:          ["Microfone desativado", [176, 104, 98]],
   erro:          ["Erro", [226, 110, 100]],
   desligado:     ["Desligado", [84, 94, 99]],
@@ -204,8 +242,16 @@ function aplicar(novo) {
   $("cerebro").textContent = dados.cerebro ? "Cérebro: " + dados.cerebro + tempo : "";
 
   const mudo = !dados.microfone;
-  $("microfone").setAttribute("aria-pressed", mudo);
-  $("microfone").textContent = mudo ? "Ativar microfone" : "Desativar microfone";
+  $("microfone").setAttribute("aria-pressed", String(mudo));
+  $("microfone").setAttribute("aria-label", mudo ? "Ativar microfone" : "Desativar microfone");
+  $("microfone").title = mudo ? "Ativar microfone" : "Desativar microfone";
+  $("mic-label").textContent = mudo ? "Ativar mic" : "Microfone";
+  $("mic-status").textContent = mudo ? "Desativado" : "Ativo";
+  $("conexao").textContent = dados.estado === "desligado" ? "Desligado" : dados.estado === "erro" ? "Atenção" : dados.estado === "iniciando" ? "Inicializando" : "Sistema ativo";
+  $("motor").textContent = dados.cerebro || "Aguardando";
+  $("motor-desc").textContent = dados.cerebro ? "Motor de resposta" : "Inicialização do núcleo";
+  $("latencia").textContent = dados.tempo == null ? "—" : Number(dados.tempo).toLocaleString("pt-BR", {minimumFractionDigits:1, maximumFractionDigits:1}) + " s";
+  $("nivel-bar").style.width = Math.min(100, Math.max(0, Math.sqrt(Number(dados.nivel) || 0) * 170)) + "%";
 }
 
 const fonte = new EventSource("/eventos");
@@ -332,10 +378,12 @@ async function desenharMemorias() {
 async function mostrarAjustes(aberto) {
   $("ajustes").classList.toggle("aberto", aberto);
   $("abrir").setAttribute("aria-expanded", aberto);
+  $("shade").classList.toggle("aberto", aberto);
   if (aberto) { desenharAjustes(await pedir("ajustes")); desenharMemorias(); }
 }
 $("abrir").onclick = () => mostrarAjustes(!$("ajustes").classList.contains("aberto"));
 $("fechar").onclick = () => mostrarAjustes(false);
+$("shade").onclick = () => mostrarAjustes(false);
 $("testar").onclick = () => pedir("testar_voz");
 $("restaurar").onclick = async () => desenharAjustes(await pedir("voz_restaurar"));
 $("interromper").onchange = e => pedir("interromper", { ligado: e.target.checked });
@@ -353,6 +401,8 @@ function relogio() {
   const dia = agora.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
   $("data").textContent = dia[0].toUpperCase() + dia.slice(1);
 
+  const count = (dados.timers || []).length;
+  $("timer-count").textContent = count ? count + (count === 1 ? " ativo" : " ativos") : "Nenhum ativo";
   $("timers").replaceChildren(...(dados.timers || []).slice(0, 4).map(t => {
     const s = Math.max(0, Math.round(t.fim - agora / 1000));
     const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
@@ -367,95 +417,150 @@ setInterval(relogio, 250);
 relogio();
 aplicar(dados);
 
-// Núcleo: o anel de traços guarda o som dos últimos segundos,
-// e as curvas do meio se movem com a voz de quem está falando.
-const tela = $("nucleo"), g = tela.getContext("2d");
-const TRACOS = 144;
-const historico = new Float32Array(TRACOS);
-let posicao = 0, ultimoTraco = 0, nivel = 0, cor = [125, 138, 144];
-
-// Volume real: do microfone enquanto ouve, da voz enquanto fala
-function alvoDoNivel() {
-  if (dados.estado === "falando") return Math.min(1, dados.nivel * 4.2);
-  if (dados.estado === "espera" || dados.estado === "ouvindo") {
-    return Math.min(1, Math.sqrt(dados.nivel * 12));
-  }
+// Geometria tridimensional calculada localmente. Nenhum recurso externo.
+const tela = $("nucleo"), g = tela.getContext("2d", { alpha: true });
+let nivel = 0, cor = [102,193,255], quadroAnterior = 0;
+const TAU = Math.PI * 2;
+const clamp = (x, a, b) => Math.max(a, Math.min(b,x));
+const sphere = [];
+const line = (n, f) => Array.from({length:n+1}, (_,i)=>f(i/n*TAU));
+for(let j=1;j<12;j++){
+  const phi=Math.PI*j/12;
+  sphere.push(line(56,a=>[Math.sin(phi)*Math.cos(a),Math.cos(phi),Math.sin(phi)*Math.sin(a)]));
+}
+for(let j=0;j<18;j++){
+  const theta=TAU*j/18;
+  sphere.push(line(56,a=>[Math.sin(a)*Math.cos(theta),Math.cos(a),Math.sin(a)*Math.sin(theta)]));
+}
+const particles=Array.from({length:340},(_,i)=>{
+  const y=1-2*(i+.5)/340, r=Math.sqrt(1-y*y), a=i*2.399963229728653;
+  return [r*Math.cos(a),y,r*Math.sin(a),i];
+});
+const rings=[
+  {r:1.22,tilt:.35,roll:.0,speed:.18,phase:0},
+  {r:1.38,tilt:1.02,roll:.66,speed:-.13,phase:1.4},
+  {r:1.51,tilt:1.2,roll:-.64,speed:.1,phase:2.2},
+];
+function alvoDoNivel(){
+  const v=Math.max(0,Number(dados.nivel)||0);
+  if(dados.estado==="falando")return Math.min(1,v*4.2);
+  if(dados.estado==="espera"||dados.estado==="ouvindo")return Math.min(1,Math.sqrt(v*12));
   return 0;
 }
-
-let quadroAnterior = 0;
-
-function desenhar(t) {
+function rot(p,ax,ay,az=0){
+  const [x,y,z]=p, cx=Math.cos(ax),sx=Math.sin(ax),cy=Math.cos(ay),sy=Math.sin(ay),cz=Math.cos(az),sz=Math.sin(az);
+  const y1=y*cx-z*sx,z1=y*sx+z*cx;
+  const x1=x*cy+z1*sy,z2=-x*sy+z1*cy;
+  return [x1*cz-y1*sz,x1*sz+y1*cz,z2];
+}
+function desenhar(t){
   requestAnimationFrame(desenhar);
-  // Parado, 20 quadros por segundo bastam e poupam o processador
-  const parado = ["espera", "mudo", "erro", "desligado"].includes(dados.estado) && nivel < .05;
-  if (t - quadroAnterior < (parado ? 50 : 15)) return;
-  const passo = Math.min(3, (t - quadroAnterior) / 16.7);
-  quadroAnterior = t;
-  const dpr = devicePixelRatio || 1, w = tela.clientWidth, h = tela.clientHeight;
-  if (tela.width !== Math.round(w * dpr) || tela.height !== Math.round(h * dpr)) {
-    tela.width = Math.round(w * dpr);
-    tela.height = Math.round(h * dpr);
+  if(!g||document.hidden)return;
+  const quiet=["espera","mudo","erro","desligado"].includes(dados.estado)&&nivel<.05;
+  if(t-quadroAnterior<(calmo?80:quiet?40:25))return;
+  const dt=Math.min(3,(t-quadroAnterior)/16.7);quadroAnterior=t;
+  const w=tela.clientWidth,h=tela.clientHeight,dpr=Math.min(2,window.devicePixelRatio||1);
+  if(w<2||h<2)return;
+  const bw=Math.round(w*dpr),bh=Math.round(h*dpr);
+  if(tela.width!==bw||tela.height!==bh){tela.width=bw;tela.height=bh}
+  g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
+  nivel+=(alvoDoNivel()-nivel)*(1-Math.pow(.76,dt));
+  const alvo=(MODOS[dados.estado]||MODOS.espera)[1];
+  cor=cor.map((v,i)=>v+(alvo[i]-v)*(1-Math.pow(.91,dt)));
+  const rgb=cor.map(Math.round).join(","), tint=a=>"rgba("+rgb+","+clamp(a,0,1)+")";
+  const cx=w/2,cy=h/2,R=Math.min(w,h)*.277, tm=calmo?0:t/1000;
+  const busy=OCUPADO.includes(dados.estado), pulse=1+.035*Math.sin(tm*1.8)+.075*nivel;
+  const spin=tm*(busy?.36:.17), ax=.24+Math.sin(tm*.32)*.12;
+  function project(p,scale=1){
+    const k=4.9/(4.9-p[2]);
+    return {x:cx+p[0]*R*scale*k,y:cy+p[1]*R*scale*k,z:p[2],k};
   }
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g.clearRect(0, 0, w, h);
-
-  nivel += (alvoDoNivel() - nivel) * (1 - Math.pow(.76, passo));
-  const alvo = (MODOS[dados.estado] || MODOS.espera)[1];
-  cor = cor.map((c, i) => c + (alvo[i] - c) * (1 - Math.pow(.92, passo)));
-  const tinta = a => `rgba(${cor.map(Math.round)},${a})`;
-
-  if (t - ultimoTraco > 70) {
-    ultimoTraco = t;
-    posicao = (posicao + 1) % TRACOS;
-    historico[posicao] = nivel;
+  function strokeSegment(a,b,color,width){
+    g.strokeStyle=color;g.lineWidth=width;g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke();
   }
-
-  const cx = w / 2, cy = h / 2, r = Math.min(w, h) * .36;
-  const pensando = OCUPADO.includes(dados.estado);
-
-  g.lineWidth = Math.max(1.5, r * .011);
-  g.lineCap = "round";
-  for (let i = 0; i < TRACOS; i++) {
-    const idade = (posicao - i + TRACOS) % TRACOS;
-    const ang = i / TRACOS * Math.PI * 2 - Math.PI / 2;
-    let v = historico[i], a = .16 + .8 * (1 - idade / TRACOS) * Math.min(1, v * 2 + .1);
-    if (pensando) {
-      const giro = ((i / TRACOS * 3 - t / 1400) % 1 + 1) % 1;
-      v = giro * giro * .35;
-      a = .15 + giro * .75;
-    }
-    const a1 = r * 1.06, a2 = a1 + r * (.035 + v * .26);
-    g.strokeStyle = tinta(a);
-    g.beginPath();
-    g.moveTo(cx + Math.cos(ang) * a1, cy + Math.sin(ang) * a1);
-    g.lineTo(cx + Math.cos(ang) * a2, cy + Math.sin(ang) * a2);
-    g.stroke();
+  // Outer ambient light is subtle, to preserve the fine geometry.
+  const halo=g.createRadialGradient(cx,cy,R*.15,cx,cy,R*1.8);
+  halo.addColorStop(0,tint(.09+nivel*.09));halo.addColorStop(.55,tint(.055));halo.addColorStop(1,tint(0));
+  g.fillStyle=halo;g.fillRect(0,0,w,h);
+  // Thin orbital guide marks, separated from the core.
+  g.lineWidth=.7;g.strokeStyle=tint(.15);g.beginPath();g.arc(cx,cy,R*1.55,0,TAU);g.stroke();
+  for(let i=0;i<72;i++){
+    const a=i/72*TAU,major=i%6===0,r1=R*1.56,r2=r1+(major?8:3);
+    strokeSegment({x:cx+Math.cos(a)*r1,y:cy+Math.sin(a)*r1},{x:cx+Math.cos(a)*r2,y:cy+Math.sin(a)*r2},tint(major?.42:.15),major?1.1:.6);
   }
-
-  const tempo = calmo ? 0 : t / 1000;
-  const forca = r * (.018 + nivel * .085 + (pensando ? .03 : 0));
-  for (let camada = 0; camada < 4; camada++) {
-    g.beginPath();
-    for (let i = 0; i <= 180; i++) {
-      const ang = i / 180 * Math.PI * 2;
-      const d = Math.sin(ang * 3 + tempo * (.7 + camada * .23) + camada * 1.7)
-              + Math.sin(ang * 5 - tempo * (1.1 - camada * .17) + camada) * .6
-              + Math.sin(ang * 2 + tempo * .4 + camada * 2.4) * .8;
-      const raio = r * (.86 - camada * .055) + d * forca * (1 - camada * .15);
-      g.lineTo(cx + Math.cos(ang) * raio, cy + Math.sin(ang) * raio);
+  const orbitData=rings.map(o=>{
+    const pts=line(112,a=>{
+      return rot([Math.cos(a)*o.r,Math.sin(a)*o.r,0],o.tilt,tm*o.speed+o.phase,o.roll);
+    }).map(p=>project(p));
+    const dot=project(rot([Math.cos(tm*.85+o.phase)*o.r,Math.sin(tm*.85+o.phase)*o.r,0],o.tilt,tm*o.speed+o.phase,o.roll));
+    return {pts,dot};
+  });
+  function drawOrbits(front){
+    for(let j=0;j<orbitData.length;j++){
+      const {pts,dot}=orbitData[j];
+      for(let i=1;i<pts.length;i++){
+        const a=pts[i-1],b=pts[i],z=(a.z+b.z)/2;
+        if((z>=0)!==front)continue;
+        if(j===2 && i%5===0)continue;
+        strokeSegment(a,b,tint(front?.54:.13),front?1.2:.8);
+      }
+      if((dot.z>=0)===front){
+        const rr=front?3.1:1.6;
+        g.fillStyle=tint(front?.85:.22);g.beginPath();g.arc(dot.x,dot.y,rr,0,TAU);g.fill();
+        if(front){g.strokeStyle=tint(.3);g.lineWidth=1;g.beginPath();g.arc(dot.x,dot.y,rr+3,0,TAU);g.stroke();}
+      }
     }
-    g.closePath();
-    if (camada === 0) {
-      g.fillStyle = tinta(.05 + nivel * .1);
-      g.fill();
+  }
+  drawOrbits(false);
+  // A lighted volumetric sphere, with bright rim and a dark glass-like interior.
+  const rad=R*pulse;
+  const ball=g.createRadialGradient(cx-rad*.28,cy-rad*.30,rad*.03,cx,cy,rad*1.05);
+  ball.addColorStop(0,tint(.20+nivel*.12));ball.addColorStop(.38,tint(.13));
+  ball.addColorStop(.76,"rgba(8,19,35,.88)");ball.addColorStop(.91,tint(.19));ball.addColorStop(1,tint(.04));
+  g.fillStyle=ball;g.beginPath();g.arc(cx,cy,rad*1.02,0,TAU);g.fill();
+  // Wireframe and luminous particles projected from genuine 3D coordinates.
+  for(const strip of sphere){
+    let prev=null;
+    for(const p of strip){
+      const q=project(rot(p,ax,spin,.12),pulse);
+      if(prev){
+        const z=(prev.z+q.z)/2;
+        if(z>-.14)strokeSegment(prev,q,tint(.095+.235*Math.max(0,z)),.62);
+      }
+      prev=q;
     }
-    g.lineWidth = camada === 0 ? 2 : 1;
-    g.strokeStyle = tinta(.85 - camada * .2);
-    g.stroke();
+  }
+  const dots=particles.map(p=>{
+    const v=rot(p,ax,spin,.12), q=project(v,pulse);
+    return {...q,i:p[3]};
+  }).sort((a,b)=>a.z-b.z);
+  for(const p of dots){
+    if(p.z<-.16)continue;
+    const br=.25+.64*Math.max(0,p.z),spark=.65+.35*Math.sin(tm*1.5+p.i*1.72);
+    g.fillStyle=tint(br*(.62+.38*spark));g.beginPath();
+    g.arc(p.x,p.y,Math.max(.6,(.8+Math.max(0,p.z)*.8+nivel*.27)*p.k),0,TAU);g.fill();
+  }
+  g.strokeStyle=tint(.63);g.lineWidth=1.1;g.beginPath();g.arc(cx,cy,rad*1.015,0,TAU);g.stroke();
+  // The inner core emits light and reacts to microphone / playback level.
+  const coreRad=R*(.38+.09*nivel+.018*Math.sin(tm*2.4));
+  const core=g.createRadialGradient(cx,cy,0,cx,cy,coreRad*1.65);
+  core.addColorStop(0,"rgba(224,249,255,"+(.88+nivel*.08)+")");core.addColorStop(.17,tint(.93));
+  core.addColorStop(.39,tint(.40));core.addColorStop(.68,tint(.12));core.addColorStop(1,tint(0));
+  g.fillStyle=core;g.beginPath();g.arc(cx,cy,coreRad*1.65,0,TAU);g.fill();
+  g.strokeStyle=tint(.34);g.lineWidth=.8;g.beginPath();g.arc(cx,cy,coreRad*.73,0,TAU);g.stroke();
+  drawOrbits(true);
+  // Real audio visualization, not a simulated readout.
+  if(nivel>.025||busy){
+    for(let i=0;i<48;i++){
+      const a=i/48*TAU+tm*.07, wave=(.45+.55*Math.sin(i*1.7+tm*5)**2);
+      const len=(busy?(.3+.7*Math.sin(i*.27-tm*3)**2)*R*.06:nivel*wave*R*.12);
+      const r1=R*1.63;
+      strokeSegment({x:cx+Math.cos(a)*r1,y:cy+Math.sin(a)*r1},{x:cx+Math.cos(a)*(r1+len),y:cy+Math.sin(a)*(r1+len)},tint(.21+.35*nivel),1.2);
+    }
   }
 }
 requestAnimationFrame(desenhar);
+
 </script>
 </body>
 </html>

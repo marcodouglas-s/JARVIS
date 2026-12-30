@@ -39,7 +39,9 @@ def _novo(texto, tipo=None):
     return {
         "id": str(time.time_ns()),
         "texto": texto,
-        "tipo": tipo or ("trabalho" if eh_trabalho(texto) else "pessoal"),
+        "tipo": tipo if tipo in ("pessoal", "trabalho") else (
+            "trabalho" if eh_trabalho(texto) else "pessoal"
+        ),
         "criado": time.strftime("%Y-%m-%d"),
     }
 
@@ -89,6 +91,11 @@ def guardar(texto, tipo=None):
                       if normalizar(f["texto"]) == normalizar(texto)), None)
 
         if igual:
+            # Uma informação já guardada como pessoal pode ser reclassificada
+            # como profissional. Nunca a rebaixa automaticamente.
+            if (tipo == "trabalho" or eh_trabalho(texto)) and igual["tipo"] != "trabalho":
+                igual["tipo"] = "trabalho"
+                gravar_json(ARQUIVO, fatos)
             return igual
 
         fato = _novo(texto, tipo)
@@ -105,6 +112,8 @@ def corrigir(identificador, texto=None, tipo=None):
             if fato["id"] == identificador:
                 if texto and texto.strip():
                     fato["texto"] = texto.strip()
+                    if tipo not in ("pessoal", "trabalho") and eh_trabalho(fato["texto"]):
+                        fato["tipo"] = "trabalho"
                 if tipo in ("pessoal", "trabalho"):
                     fato["tipo"] = tipo
 
@@ -148,28 +157,57 @@ _COMUNS = set(
 )
 
 
-def _raizes(texto):
-    """Palavras importantes, cortadas para juntar "viagem" e "viagens"."""
-    return {p[:5] for p in normalizar(texto).split()
+def _palavras(texto):
+    """Termos informativos, sem palavras genéricas de conversa."""
+    return {p for p in normalizar(texto).split()
             if len(p) > 2 and p not in _COMUNS}
 
 
+def _raizes(texto):
+    """Agrupa pequenas variações de palavras, como projeto e projetos."""
+    return {p[:5] for p in _palavras(texto)}
+
+
 def relevantes(pergunta, com_trabalho, maximo=5):
-    """Só as lembranças que têm a ver com a pergunta."""
-    fatos = [f for f in listar() if com_trabalho or f["tipo"] != "trabalho"]
+    """Recupera lembranças pertinentes; não injeta fatos aleatórios na IA."""
+    if maximo <= 0:
+        return []
+    fatos = [f for f in listar()
+             if com_trabalho or f["tipo"] == "pessoal"]
+    termos = _palavras(pergunta)
     raizes = _raizes(pergunta)
-    pontos = [(len(raizes & _raizes(f["texto"])), i) for i, f in enumerate(fatos)]
+    pontos = []
+    for i, fato in enumerate(fatos):
+        palavras_fato = _palavras(fato["texto"])
+        exatos = len(termos & palavras_fato)
+        aproximados = len(raizes & _raizes(fato["texto"]))
+        pontos.append((3 * exatos + aproximados, i))
+
     escolhidos = [i for p, i in sorted(pontos, reverse=True) if p][:maximo]
-
-    # "O que eu gosto?", "me sugere...": fala dele, sem palavra em comum
-    if len(escolhidos) < maximo and re.search(
-        r"\b(?:eu|mim|meu|minha|meus|minhas|me)\b", normalizar(pergunta)
-    ):
+    pedido = normalizar(pergunta)
+    # Só recorre a fatos sem coincidência quando há uma pergunta explícita
+    # sobre a própria memória, e não em qualquer frase com "me" ou "meu".
+    sobre_mim = re.search(
+        r"\b(?:o que|quais informacoes) (?:voce )?(?:sabe|lembra|guardou)"
+        r".*\b(?:mim|minha vida|meu perfil)\b", pedido
+    )
+    sobre_gostos = re.search(
+        r"\b(?:o que eu gosto|do que eu gosto|quais (?:sao )?(?:os |as )?"
+        r"(?:meus gostos|minhas preferencias))\b", pedido
+    )
+    if sobre_mim or sobre_gostos:
         for i in range(len(fatos) - 1, -1, -1):
-            if i not in escolhidos and len(escolhidos) < maximo:
-                escolhidos.append(i)
-
-    return [fatos[i]["texto"] for i in sorted(escolhidos)]
+            if len(escolhidos) >= maximo:
+                break
+            if i in escolhidos:
+                continue
+            if sobre_gostos and not re.search(
+                r"\b(?:gosto|prefiro|preferencia|favorito|favorita|adoro)\b",
+                normalizar(fatos[i]["texto"])
+            ):
+                continue
+            escolhidos.append(i)
+    return [fatos[i]["texto"] for i in escolhidos]
 
 
 # TEMPORÁRIA
